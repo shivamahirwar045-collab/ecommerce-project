@@ -1,0 +1,184 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-primary: #A71950;
+  --brand-deep: #78163B;
+  --brand-rose: #D85A83;
+  --brand-blush: #F9EDEF;
+  --brand-ivory: #FCF9F6;
+  --brand-white: #FFFFFF;
+  --brand-charcoal: #292326;
+  --brand-muted: #81757A;
+  --brand-border: #EDE3E2;
+  --brand-champagne: #C8A77B;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    color-scheme: light;
+    overflow-x: hidden;
+  }
+
+  body {
+    background-color: var(--brand-ivory);
+    color: var(--brand-charcoal);
+    font-family: 'DM Sans', 'Inter', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+}
+
+/* Editorial typography utilities */
+.font-editorial {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+}
+
+/* Custom refined scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #DFD1D1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--brand-primary);
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Luxury surface card */
+.commerce-card {
+  background: var(--brand-white);
+  border: 1px solid var(--brand-border);
+  border-radius: 14px;
+  box-shadow: 0 2px 10px -2px rgba(41, 35, 38, 0.03), 0 1px 3px rgba(41, 35, 38, 0.02);
+  transition: border-color 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.commerce-card:hover {
+  border-color: #DFC7CD;
+  box-shadow: 0 10px 28px -6px rgba(120, 22, 59, 0.07), 0 2px 8px -1px rgba(41, 35, 38, 0.03);
+}
+
+/* Brand editorial gradients (used sparingly for executive headers / promo cards) */
+.hero-gradient {
+  background: linear-gradient(135deg, #78163B 0%, #A71950 55%, #C03A6B 100%);
+}
+
+.ai-card-gradient {
+  background: linear-gradient(135deg, #420B20 0%, #78163B 55%, #A71950 115%);
+}
+
+.coral-badge-gradient {
+  background: linear-gradient(135deg, #A71950 0%, #D85A83 100%);
+}
+
+.warm-badge-gradient {
+  background: linear-gradient(135deg, #C8A77B 0%, #AD8A5C 100%);
+}
+
+/* Subtle luxury keyframe animations */
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideLeft {
+  from {
+    transform: translateX(24px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.24s ease-out both;
+}
+
+.animate-slide-left {
+  animation: slideLeft 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Pulse animation for live indicators */
+@keyframes live-pulse {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(46, 125, 91, 0.6);
+  }
+  70% {
+    transform: scale(1);
+    box-shadow: 0 0 0 6px rgba(46, 125, 91, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(46, 125, 91, 0);
+  }
+}
+
+.status-dot-pulse {
+  animation: live-pulse 2.2s infinite;
+}
+
+/* Shimmer animation for skeleton loaders */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.shimmer-effect {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer-effect::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  transform: translateX(-100%);
+  background-image: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0,
+    rgba(255, 255, 255, 0.45) 20%,
+    rgba(255, 255, 255, 0.65) 60%,
+    rgba(255, 255, 255, 0)
+  );
+  animation: shimmer 2s infinite;
+  content: '';
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

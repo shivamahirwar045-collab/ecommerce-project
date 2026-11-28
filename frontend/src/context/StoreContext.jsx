@@ -1,0 +1,169 @@
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { useAuth } from './AuthContext';
+import { useToast } from './ToastContext';
+import { settingsService } from '../services/settingsService';
+
+const StoreContext = createContext(null);
+
+const formatRelativeTime = (isoDate) => {
+  if (!isoDate) return '';
+  const diffMs = Date.now() - new Date(isoDate).getTime();
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 1) return 'Just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+};
+
+export const StoreProvider = ({ children }) => {
+  const { user, isAuthenticated } = useAuth();
+  const toast = useToast();
+
+  const [storeSettings, setStoreSettings] = useState({
+    storeName: 'La Primorà',
+    storeTagline: 'Style That Speaks Louder',
+    storeStatus: 'Online',
+    freeShippingThreshold: 999,
+    defaultShippingCharge: 50,
+    expressShippingCharge: 120,
+    estimatedDeliveryDays: '2 - 4 Business Days',
+    logoUrl: null,
+  });
+
+  const [notifications, setNotifications] = useState([]);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
+
+  const refreshSettings = useCallback(async () => {
+    try {
+      const res = await settingsService.getPublicSettings();
+      if (res?.success && res.data) {
+        setStoreSettings((prev) => ({
+          ...prev,
+          ...res.data,
+          defaultShippingCharge: Number(
+            res.data.standardShippingRate ?? res.data.defaultShippingCharge ?? prev.defaultShippingCharge
+          ),
+          expressShippingCharge: Number(
+            res.data.expressShippingRate ?? res.data.expressShippingCharge ?? prev.expressShippingCharge
+          ),
+          storeStatus: res.data.storeStatus || prev.storeStatus,
+        }));
+      }
+    } catch {
+      // Keep safe defaults when public settings endpoint is unreachable
+    } finally {
+      setSettingsLoaded(true);
+    }
+  }, []);
+
+  const refreshNotifications = useCallback(async () => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setUnreadMessages(0);
+      return;
+    }
+
+    try {
+      const res = await settingsService.getNotifications({ limit: 25 });
+      if (res?.success) {
+        const list = (res.data || []).map((n) => ({
+          id: n.id || n._id,
+          title: n.title,
+          message: n.message,
+          type: n.type || 'system',
+          read: Boolean(n.isRead ?? n.read),
+          link: n.link || null,
+          time: n.time || formatRelativeTime(n.createdAt),
+        }));
+        setNotifications(list);
+        setUnreadMessages(
+          list.filter((n) => !n.read && ['order', 'system', 'stock'].includes(n.type)).length
+        );
+      }
+    } catch {
+      setNotifications([]);
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    refreshSettings();
+  }, [refreshSettings]);
+
+  useEffect(() => {
+    refreshNotifications();
+  }, [refreshNotifications]);
+
+  const toggleStoreStatus = async () => {
+    const next = storeSettings.storeStatus === 'Online' ? 'Maintenance' : 'Online';
+    if (!user || user.role === 'Customer') return;
+
+    try {
+      const res = await settingsService.updateSettings({ storeStatus: next });
+      if (res?.success) {
+        setStoreSettings((prev) => ({ ...prev, storeStatus: next }));
+        toast.info(`Storefront status updated to ${next}`);
+      } else {
+        toast.error(res?.message || 'Unable to update storefront status');
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Unable to update storefront status');
+    }
+  };
+
+  const markNotificationRead = async (id) => {
+    try {
+      await settingsService.markNotificationRead(id);
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    } catch {
+      // Ignore transient mark-read failures
+    }
+  };
+
+  const markAllAsRead = async () => {
+    if (!isAuthenticated) {
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      return;
+    }
+    try {
+      await settingsService.markAllNotificationsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      setUnreadMessages(0);
+    } catch {
+      toast.error('Failed to mark notifications as read');
+    }
+  };
+
+  const unreadNotifications = notifications.filter((n) => !n.read).length;
+
+  return (
+    <StoreContext.Provider
+      value={{
+        storeSettings,
+        storeStatus: storeSettings.storeStatus || 'Online',
+        freeShippingThreshold: Number(storeSettings.freeShippingThreshold ?? 999),
+        defaultShippingCharge: Number(storeSettings.defaultShippingCharge ?? 50),
+        settingsLoaded,
+        toggleStoreStatus,
+        refreshSettings,
+        notifications,
+        unreadNotifications,
+        unreadMessages,
+        markNotificationRead,
+        markAllAsRead,
+        refreshNotifications,
+      }}
+    >
+      {children}
+    </StoreContext.Provider>
+  );
+};
+
+export const useStore = () => {
+  const context = useContext(StoreContext);
+  if (!context) {
+    throw new Error('useStore must be used within a StoreProvider');
+  }
+  return context;
+};
