@@ -31,6 +31,7 @@ export const Header = ({ onMenuClick }) => {
     notifications,
     markNotificationRead,
     markAllAsRead,
+    refreshNotifications,
   } = useStore();
   const { cartCount, setIsCartOpen } = useCart();
   const toast = useToast();
@@ -194,13 +195,19 @@ export const Header = ({ onMenuClick }) => {
         <div className="relative" ref={notificationsRef}>
           <button
             type="button"
-            onClick={() => setShowNotifications(!showNotifications)}
+            onClick={() => {
+              const next = !showNotifications;
+              setShowNotifications(next);
+              if (next) refreshNotifications();
+            }}
             className="relative p-2.5 rounded-xl bg-surface-bg hover:bg-surface-muted border border-surface-border text-slateText-muted hover:text-slateText-main transition-colors cursor-pointer"
             aria-label="View notifications"
           >
             <Bell className="w-4 h-4" />
             {unreadNotifications > 0 && (
-              <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-brand-500 ring-2 ring-white" />
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-brand-500 text-white text-[10px] font-bold flex items-center justify-center ring-2 ring-white">
+                {unreadNotifications > 9 ? '9+' : unreadNotifications}
+              </span>
             )}
           </button>
 

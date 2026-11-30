@@ -129,7 +129,12 @@ export const StoreProvider = ({ children }) => {
     try {
       const res = await settingsService.getNotifications({ limit: 25 });
       if (res?.success) {
-        const list = (res.data || []).map((n) => ({
+        const rawList = Array.isArray(res.data)
+          ? res.data
+          : Array.isArray(res.data?.notifications)
+          ? res.data.notifications
+          : [];
+        const list = rawList.map((n) => ({
           id: n.id || n._id,
           title: n.title,
           message: n.message,
@@ -154,7 +159,34 @@ export const StoreProvider = ({ children }) => {
 
   useEffect(() => {
     refreshNotifications();
-  }, [refreshNotifications]);
+    if (!isAuthenticated) return undefined;
+
+    const handleRefreshEvent = () => {
+      refreshNotifications();
+    };
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshNotifications();
+      }
+    };
+
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refreshNotifications();
+      }
+    }, 30000);
+
+    window.addEventListener('lp-notifications-updated', handleRefreshEvent);
+    window.addEventListener('kiaan-orders-updated', handleRefreshEvent);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+
+    return () => {
+      clearInterval(intervalId);
+      window.removeEventListener('lp-notifications-updated', handleRefreshEvent);
+      window.removeEventListener('kiaan-orders-updated', handleRefreshEvent);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+    };
+  }, [refreshNotifications, isAuthenticated]);
 
   const toggleStoreStatus = async () => {
     const next = storeSettings.storeStatus === 'Online' ? 'Maintenance' : 'Online';
@@ -176,7 +208,13 @@ export const StoreProvider = ({ children }) => {
   const markNotificationRead = async (id) => {
     try {
       await settingsService.markNotificationRead(id);
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+      setNotifications((prev) => {
+        const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+        setUnreadMessages(
+          next.filter((n) => !n.read && ['order', 'system', 'stock'].includes(n.type)).length
+        );
+        return next;
+      });
     } catch {
       // Ignore transient mark-read failures
     }

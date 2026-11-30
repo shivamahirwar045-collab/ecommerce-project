@@ -94,6 +94,7 @@ export const CheckoutModal = () => {
   const [savedAddresses, setSavedAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [idempotencyKey, setIdempotencyKey] = useState('');
+  const [addressErrors, setAddressErrors] = useState({});
   const [address, setAddress] = useState({
     name: '',
     phone: '',
@@ -119,6 +120,7 @@ export const CheckoutModal = () => {
     setPlacedOrder(null);
     setCheckoutOutcome('confirmed');
     setPlacedOrderPaymentNote('');
+    setAddressErrors({});
     setIdempotencyKey(
       typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
@@ -256,6 +258,39 @@ export const CheckoutModal = () => {
     });
   };
 
+  const validateAddressStep = () => {
+    const nextErrors = {};
+    if (address.name.trim().length < 2) {
+      nextErrors.name = 'Full name is required';
+    }
+    if (address.phone.replace(/\D/g, '').length < 10) {
+      nextErrors.phone = 'Valid 10-digit mobile number is required';
+    }
+    if (address.street.trim().length < 3) {
+      nextErrors.street = 'Street address / residence is required';
+    }
+    if (address.city.trim().length < 2) {
+      nextErrors.city = 'City is required';
+    }
+    if (address.state.trim().length < 2) {
+      nextErrors.state = 'State is required';
+    }
+    if (!/^\d{6}$/.test(address.pincode.trim())) {
+      nextErrors.pincode = 'Valid 6-digit pincode is required';
+    }
+    setAddressErrors(nextErrors);
+    return nextErrors;
+  };
+
+  const handleContinueToPayment = () => {
+    const errors = validateAddressStep();
+    if (Object.keys(errors).length > 0) {
+      toast.error('Please fill all required shipping & delivery details before continuing.');
+      return;
+    }
+    setStep(2);
+  };
+
   const handlePlaceOrder = async (e) => {
     e?.preventDefault();
     if (placing || cartItems.length === 0) return;
@@ -265,15 +300,9 @@ export const CheckoutModal = () => {
       navigate('/login');
       return;
     }
-    if (
-      !address.name.trim() ||
-      !address.phone.trim() ||
-      !address.street.trim() ||
-      !address.city.trim() ||
-      !address.state.trim() ||
-      !address.pincode.trim()
-    ) {
-      toast.error('Please complete recipient name, mobile, street, city, state, and pincode.');
+    const errors = validateAddressStep();
+    if (Object.keys(errors).length > 0) {
+      toast.error('Please complete all required shipping details first.');
       setStep(1);
       return;
     }
@@ -422,67 +451,119 @@ export const CheckoutModal = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slateText-main">Full Name</label>
+                  <label className="text-xs font-semibold text-slateText-main">
+                    Full Name <span className="text-roseDanger-600">*</span>
+                  </label>
                   <input
                     type="text"
                     value={address.name}
-                    onChange={(e) => setAddress({ ...address, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border border-surface-border text-xs font-medium focus:bg-white focus:border-brand-500 outline-none"
+                    onChange={(e) => {
+                      setAddress({ ...address, name: e.target.value });
+                      if (addressErrors.name) setAddressErrors((prev) => ({ ...prev, name: '' }));
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border text-xs font-medium focus:bg-white outline-none ${
+                      addressErrors.name ? 'border-roseDanger-400 focus:border-roseDanger-500' : 'border-surface-border focus:border-brand-500'
+                    }`}
                     placeholder="Recipient Name"
                   />
+                  {addressErrors.name && <p className="text-[11px] text-roseDanger-600">{addressErrors.name}</p>}
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slateText-main">Mobile Number</label>
+                  <label className="text-xs font-semibold text-slateText-main">
+                    Mobile Number <span className="text-roseDanger-600">*</span>
+                  </label>
                   <input
                     type="text"
                     value={address.phone}
-                    onChange={(e) => setAddress({ ...address, phone: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border border-surface-border text-xs font-medium focus:bg-white focus:border-brand-500 outline-none"
+                    onChange={(e) => {
+                      setAddress({ ...address, phone: e.target.value });
+                      if (addressErrors.phone) setAddressErrors((prev) => ({ ...prev, phone: '' }));
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border text-xs font-medium focus:bg-white outline-none ${
+                      addressErrors.phone ? 'border-roseDanger-400 focus:border-roseDanger-500' : 'border-surface-border focus:border-brand-500'
+                    }`}
                     placeholder="+91 98765 43210"
                   />
+                  {addressErrors.phone && <p className="text-[11px] text-roseDanger-600">{addressErrors.phone}</p>}
                 </div>
 
                 <div className="sm:col-span-2 space-y-1">
-                  <label className="text-xs font-semibold text-slateText-main">Street Address / Residence</label>
+                  <label className="text-xs font-semibold text-slateText-main">
+                    Street Address / Residence <span className="text-roseDanger-600">*</span>
+                  </label>
                   <input
                     type="text"
                     value={address.street}
-                    onChange={(e) => setAddress({ ...address, street: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border border-surface-border text-xs font-medium focus:bg-white focus:border-brand-500 outline-none"
+                    onChange={(e) => {
+                      setAddress({ ...address, street: e.target.value });
+                      if (addressErrors.street) setAddressErrors((prev) => ({ ...prev, street: '' }));
+                    }}
+                    className={`w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border text-xs font-medium focus:bg-white outline-none ${
+                      addressErrors.street ? 'border-roseDanger-400 focus:border-roseDanger-500' : 'border-surface-border focus:border-brand-500'
+                    }`}
                     placeholder="Residence / Street / Landmark"
                   />
+                  {addressErrors.street && <p className="text-[11px] text-roseDanger-600">{addressErrors.street}</p>}
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slateText-main">City</label>
+                  <label className="text-xs font-semibold text-slateText-main">
+                    City <span className="text-roseDanger-600">*</span>
+                  </label>
                   <input
                     type="text"
                     value={address.city}
-                    onChange={(e) => setAddress({ ...address, city: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border border-surface-border text-xs font-medium focus:bg-white focus:border-brand-500 outline-none"
+                    onChange={(e) => {
+                      setAddress({ ...address, city: e.target.value });
+                      if (addressErrors.city) setAddressErrors((prev) => ({ ...prev, city: '' }));
+                    }}
+                    placeholder="e.g. Mumbai"
+                    className={`w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border text-xs font-medium focus:bg-white outline-none ${
+                      addressErrors.city ? 'border-roseDanger-400 focus:border-roseDanger-500' : 'border-surface-border focus:border-brand-500'
+                    }`}
                   />
+                  {addressErrors.city && <p className="text-[11px] text-roseDanger-600">{addressErrors.city}</p>}
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slateText-main">State</label>
+                  <label className="text-xs font-semibold text-slateText-main">
+                    State <span className="text-roseDanger-600">*</span>
+                  </label>
                   <input
                     type="text"
                     value={address.state}
-                    onChange={(e) => setAddress({ ...address, state: e.target.value })}
+                    onChange={(e) => {
+                      setAddress({ ...address, state: e.target.value });
+                      if (addressErrors.state) setAddressErrors((prev) => ({ ...prev, state: '' }));
+                    }}
                     placeholder="e.g. Maharashtra"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border border-surface-border text-xs font-medium focus:bg-white focus:border-brand-500 outline-none"
+                    className={`w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border text-xs font-medium focus:bg-white outline-none ${
+                      addressErrors.state ? 'border-roseDanger-400 focus:border-roseDanger-500' : 'border-surface-border focus:border-brand-500'
+                    }`}
                   />
+                  {addressErrors.state && <p className="text-[11px] text-roseDanger-600">{addressErrors.state}</p>}
                 </div>
 
                 <div className="space-y-1 sm:col-span-2">
-                  <label className="text-xs font-semibold text-slateText-main">6-Digit Pincode</label>
+                  <label className="text-xs font-semibold text-slateText-main">
+                    6-Digit Pincode <span className="text-roseDanger-600">*</span>
+                  </label>
                   <input
                     type="text"
+                    maxLength={6}
                     value={address.pincode}
-                    onChange={(e) => setAddress({ ...address, pincode: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border border-surface-border text-xs font-medium focus:bg-white focus:border-brand-500 outline-none"
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                      setAddress({ ...address, pincode: digits });
+                      if (addressErrors.pincode) setAddressErrors((prev) => ({ ...prev, pincode: '' }));
+                    }}
+                    placeholder="e.g. 400001"
+                    className={`w-full px-3.5 py-2.5 rounded-xl bg-surface-bg border text-xs font-medium focus:bg-white outline-none ${
+                      addressErrors.pincode ? 'border-roseDanger-400 focus:border-roseDanger-500' : 'border-surface-border focus:border-brand-500'
+                    }`}
                   />
+                  {addressErrors.pincode && <p className="text-[11px] text-roseDanger-600">{addressErrors.pincode}</p>}
                 </div>
               </div>
 
@@ -527,7 +608,7 @@ export const CheckoutModal = () => {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setStep(2)}
+                    onClick={handleContinueToPayment}
                     className="px-6 py-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold tracking-wider uppercase text-xs shadow-brand-glow transition-colors flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <span>Continue to Payment</span>

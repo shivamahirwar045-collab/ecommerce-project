@@ -934,11 +934,56 @@ describe('Phase 8: Complete E-Commerce APIs & End-to-End Integrity', () => {
         .get('/api/notifications')
         .set('Authorization', `Bearer ${customer1Token}`);
       expect(notifRes.status).toBe(200);
+      expect(Array.isArray(notifRes.body.data.notifications)).toBe(true);
+
+      // Admin receives ticket notification and Customer receives product launch notification with independent read state
+      const adminNotifs = await request(app)
+        .get('/api/notifications')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(adminNotifs.status).toBe(200);
+      expect(
+        adminNotifs.body.data.notifications.some((n) => n.title.includes('Support Ticket'))
+      ).toBe(true);
+
+      const newProdNotifRes = await request(app)
+        .post('/api/products')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          name: 'Zardozi Silk Clutch',
+          sku: 'NOTIF-SKU-01',
+          categoryId,
+          price: 2499,
+          status: 'Published',
+          variants: [{ size: 'Free Size', color: 'Gold', sku: 'NOTIF-SKU-01-G', stock: 5 }],
+        });
+      expect(newProdNotifRes.status).toBe(201);
+
+      const [c1Notifs, c2Notifs] = await Promise.all([
+        request(app).get('/api/notifications').set('Authorization', `Bearer ${customer1Token}`),
+        request(app).get('/api/notifications').set('Authorization', `Bearer ${customer2Token}`),
+      ]);
+      const c1Arrival = c1Notifs.body.data.notifications.find((n) =>
+        n.title.includes('New Arrival: Zardozi Silk Clutch')
+      );
+      const c2Arrival = c2Notifs.body.data.notifications.find((n) =>
+        n.title.includes('New Arrival: Zardozi Silk Clutch')
+      );
+      expect(c1Arrival).toBeTruthy();
+      expect(c2Arrival).toBeTruthy();
+      expect(c1Arrival.isRead).toBe(false);
+      expect(c2Arrival.isRead).toBe(false);
 
       const readAll = await request(app)
         .patch('/api/notifications/read-all')
         .set('Authorization', `Bearer ${customer1Token}`);
       expect(readAll.status).toBe(200);
+
+      // Customer2 still has unread notification independently of Customer1
+      const c2AfterC1Read = await request(app)
+        .get('/api/notifications')
+        .set('Authorization', `Bearer ${customer2Token}`);
+      const c2ArrivalAfter = c2AfterC1Read.body.data.notifications.find((n) => n.id === c2Arrival.id);
+      expect(c2ArrivalAfter.isRead).toBe(false);
     });
 
     it('validates image MIME/magic-bytes on upload and allows cleanup delete', async () => {

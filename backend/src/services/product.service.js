@@ -1,9 +1,10 @@
 import { prisma } from '../config/database.js';
 import { ApiError } from '../utils/ApiError.js';
-import { INTERNAL_ROLES } from '../utils/constants.js';
+import { INTERNAL_ROLES, ROLES } from '../utils/constants.js';
 import { slugify } from '../utils/formatters.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { recordAuditLog } from './audit.service.js';
+import { createNotification, notifyUsersByRole } from './notification.service.js';
 
 const isValidImageRef = (url = '') => {
   const trimmed = String(url).trim();
@@ -599,6 +600,28 @@ export const createProduct = async (input, actorUser) => {
       tx
     );
 
+    if (product.status === 'Published') {
+      await notifyUsersByRole(
+        ROLES.CUSTOMER,
+        {
+          title: `New Arrival: ${product.name}`,
+          message: `${product.name} (₹${Number(product.price)}) is now live in ${product.category?.name || 'our boutique'}.`,
+          type: 'campaign',
+        },
+        tx
+      );
+    }
+
+    await createNotification(
+      {
+        targetRole: ROLES.ADMIN,
+        title: `Product Added: ${product.name}`,
+        message: `${product.name} (${product.sku}) created with ${initialStock} units (${product.status}).`,
+        type: 'stock',
+      },
+      tx
+    );
+
     return product;
   });
 
@@ -756,6 +779,18 @@ export const updateProduct = async (id, input, actorUser) => {
       },
       tx
     );
+
+    if (existing.status !== 'Published' && product.status === 'Published') {
+      await notifyUsersByRole(
+        ROLES.CUSTOMER,
+        {
+          title: `New Arrival: ${product.name}`,
+          message: `${product.name} (₹${Number(product.price)}) is now live in ${product.category?.name || 'our boutique'}.`,
+          type: 'campaign',
+        },
+        tx
+      );
+    }
 
     return product;
   });

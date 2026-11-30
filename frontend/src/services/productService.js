@@ -364,6 +364,9 @@ export const productService = {
   createProduct: async (productData) => {
     try {
       const res = await api.post('/products', productData);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('lp-notifications-updated'));
+      }
       return { success: true, data: res.data?.data?.product, message: res.data?.message };
     } catch (err) {
       return {
@@ -376,6 +379,9 @@ export const productService = {
   updateProduct: async (id, productData) => {
     try {
       const res = await api.patch(`/products/${id}`, productData);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('lp-notifications-updated'));
+      }
       return { success: true, data: res.data?.data?.product, message: res.data?.message };
     } catch (err) {
       return {

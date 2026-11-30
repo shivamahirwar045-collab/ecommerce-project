@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Menu,
@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ArrowRight,
   Sparkles,
+  Bell,
 } from 'lucide-react';
 import { LaPrimoraLogo } from '../common/KiaanLogo';
 import { useCart } from '../../context/CartContext';
@@ -22,15 +23,35 @@ export const Navbar = () => {
   const navigate = useNavigate();
   const { cartCount, setIsCartOpen, wishlistCount, wishlistIds, toggleWishlist, setQuickViewProduct, addToCart } = useCart();
   const { isAuthenticated, user } = useAuth();
-  const { storeSettings, freeShippingThreshold } = useStore();
+  const {
+    storeSettings,
+    freeShippingThreshold,
+    notifications,
+    unreadNotifications,
+    markNotificationRead,
+    markAllAsRead,
+    refreshNotifications,
+  } = useStore();
 
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeMegaMenu, setActiveMegaMenu] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [wishlistOpen, setWishlistOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [allProducts, setAllProducts] = useState([]);
+  const notifRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (notifRef.current && !notifRef.current.contains(e.target)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 24);
@@ -206,6 +227,79 @@ export const Navbar = () => {
             >
               <User className="w-[18px] h-[18px]" />
             </Link>
+
+            {isAuthenticated && (
+              <div className="relative" ref={notifRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !notifOpen;
+                    setNotifOpen(next);
+                    if (next) refreshNotifications();
+                  }}
+                  className="relative p-2 text-slateText-main hover:text-brand-500 transition-colors cursor-pointer"
+                  aria-label="Notifications"
+                  title="Notifications"
+                >
+                  <Bell className="w-[18px] h-[18px]" />
+                  {unreadNotifications > 0 && (
+                    <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-brand-500 text-white text-[9px] font-bold flex items-center justify-center">
+                      {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="fixed sm:absolute top-16 sm:top-full left-3 right-3 sm:left-auto sm:right-0 mt-2 sm:w-80 bg-white rounded-2xl shadow-soft-xl border border-surface-border p-4 z-50 animate-fade-in max-h-[75vh] flex flex-col">
+                    <div className="flex items-center justify-between pb-3 border-b border-surface-border">
+                      <div className="flex items-center gap-2">
+                        <h4 className="text-sm font-bold text-slateText-main">Notifications</h4>
+                        {unreadNotifications > 0 && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-50 text-brand-600 border border-brand-200">
+                            {unreadNotifications} new
+                          </span>
+                        )}
+                      </div>
+                      {unreadNotifications > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllAsRead}
+                          className="text-xs font-semibold text-brand-600 hover:underline cursor-pointer"
+                        >
+                          Mark all read
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="mt-3 space-y-2 overflow-y-auto max-h-72 pr-0.5">
+                      {notifications.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-slateText-muted">
+                          You&apos;re all caught up — no notifications yet.
+                        </div>
+                      ) : (
+                        notifications.map((item) => (
+                          <div
+                            key={item.id}
+                            onClick={() => !item.read && markNotificationRead(item.id)}
+                            className={`p-3 rounded-xl border transition-all cursor-pointer ${
+                              item.read
+                                ? 'bg-white border-surface-border/70 text-slateText-muted'
+                                : 'bg-brand-50/40 border-brand-200/70 text-slateText-main'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-bold">{item.title}</p>
+                              <span className="text-[10px] text-slateText-muted shrink-0">{item.time}</span>
+                            </div>
+                            <p className="text-xs text-slateText-muted mt-1 leading-snug">{item.message}</p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="button"
