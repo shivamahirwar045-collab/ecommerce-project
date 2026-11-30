@@ -5,6 +5,14 @@ import app from '../../src/app.js';
 import { prisma } from '../../src/config/database.js';
 import { env } from '../../src/config/env.js';
 import { ensureDefaultPermissions } from '../../src/services/rbac.service.js';
+import {
+  escapeHtml,
+  isSmtpConfigured,
+  resetEmailTransporterOverride,
+  sendOrderConfirmationEmail,
+  sendRefundCompletedEmail,
+  setEmailTransporterOverride,
+} from '../../src/services/email.service.js';
 import { hashPassword } from '../../src/utils/password.js';
 
 const cleanupCommerceDatabase = async () => {
@@ -1004,6 +1012,598 @@ describe('Phase 8: Complete E-Commerce APIs & End-to-End Integrity', () => {
       expect(badAff.status).toBe(422);
       expect(badColProds.status).toBe(422);
       expect(badCourier.status).toBe(422);
+    });
+  });
+
+  describe('Module O: IDBI Static UPI QR Payment & Manual Verification Flow', () => {
+    it('supports honest UPI QR checkout, UTR submission, duplicate & RBAC guards, admin rejection/re-submission, and verification', async () => {
+      // Reset paymentSettings UPI VPA back to client IDBI handle & verify public settings
+      await request(app)
+        .put('/api/settings/payment')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ upiDirect: { enabled: true, vpa: 'primeservices@idbi' } });
+
+      // 1. Public settings expose IDBI UPI configuration without private secrets
+      const pubRes = await request(app).get('/api/settings/public');
+      expect(pubRes.status).toBe(200);
+      expect(pubRes.body.data.settings.paymentMethods.upiEnabled).toBe(true);
+      expect(pubRes.body.data.settings.paymentMethods.upiVpa).toBe('primeservices@idbi');
+      expect(pubRes.body.data.settings.paymentMethods.upiBankName).toBe('IDBI Bank');
+      expect(pubRes.body.data.settings.paymentMethods.upiQrImage).toBe('/images/upi-idbi-qr.png');
+
+      // 2. Customer places order via UPI (IDBI QR); tampered client total/paymentStatus are ignored
+      const upiIdemKey = `upi-idem-${Date.now()}`;
+      const stockBeforeRes = await request(app).get(`/api/products/${productId}`);
+      const stockBefore = stockBeforeRes.body.data.product.variants[0].stock;
+
+      const ordRes1 = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${customer1Token}`)
+        .set('Idempotency-Key', upiIdemKey)
+        .send({
+          addressId,
+          items: [{ productId, variantId, size: 'M', color: 'Crimson', quantity: 1 }],
+          paymentMethod: 'UPI (IDBI QR)',
+          totalAmount: 1,
+          paymentStatus: 'Paid',
+        });
+      expect(ordRes1.status).toBe(201);
+      const upiOrder = ordRes1.body.data.order;
+      expect(upiOrder.orderStatus).toBe('Pending');
+      expect(upiOrder.paymentStatus).toBe('Pending');
+      expect(upiOrder.totalAmount).toBeGreaterThan(1000);
+      expect(upiOrder.payments[0].gateway).toBe('upi_direct');
+      expect(upiOrder.payments[0].status).toBe('Created');
+
+      // Duplicate checkout retry with same Idempotency-Key returns same order without double stock deduction
+      const ordResDup = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${customer1Token}`)
+        .set('Idempotency-Key', upiIdemKey)
+        .send({
+          addressId,
+          items: [{ productId, variantId, size: 'M', color: 'Crimson', quantity: 1 }],
+          paymentMethod: 'UPI (IDBI QR)',
+        });
+      expect(ordResDup.status).toBe(201);
+      expect(ordResDup.body.data.order.id).toBe(upiOrder.id);
+
+      const stockAfterCreate = await request(app).get(`/api/products/${productId}`);
+      expect(stockAfterCreate.body.data.product.variants[0].stock).toBe(stockBefore - 1);
+
+      // Second order by customer2 to test cross-order duplicate UTR blocking
+      const ord2Res = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${customer2Token}`)
+        .send({
+          shippingAddress: {
+            fullName: 'Kabir Shah',
+            phone: '+91 98200 10002',
+            street: '22 Connaught Place',
+            city: 'New Delhi',
+            state: 'Delhi',
+            pincode: '110001',
+            country: 'India',
+          },
+          items: [{ productId, variantId, size: 'M', color: 'Crimson', quantity: 1 }],
+          paymentMethod: 'UPI (IDBI QR)',
+        });
+      expect(ord2Res.status).toBe(201);
+      const upiOrder2Id = ord2Res.body.data.order.id;
+
+      // 3. Unauthorized actions are blocked cleanly
+      const [custVerify, mgrVerify, directPaidBypass, earlyShip, otherSubmit, shortUtr] =
+        await Promise.all([
+          request(app)
+            .post(`/api/payments/${upiOrder.id}/upi/verify`)
+            .set('Authorization', `Bearer ${customer1Token}`)
+            .send({ verifiedReference: 'UTR433412345678' }),
+          request(app)
+            .post(`/api/payments/${upiOrder.id}/upi/verify`)
+            .set('Authorization', `Bearer ${managerToken}`)
+            .send({ verifiedReference: 'UTR433412345678' }),
+          request(app)
+            .patch(`/api/orders/${upiOrder.id}/status`)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .send({ paymentStatus: 'Paid' }),
+          request(app)
+            .patch(`/api/orders/${upiOrder.id}/status`)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .send({ status: 'Shipped' }),
+          request(app)
+            .post(`/api/payments/${upiOrder.id}/upi/submit-reference`)
+            .set('Authorization', `Bearer ${customer2Token}`)
+            .send({ referenceNumber: 'UTR999988887777', upiApp: 'PhonePe' }),
+          request(app)
+            .post(`/api/payments/${upiOrder.id}/upi/submit-reference`)
+            .set('Authorization', `Bearer ${customer1Token}`)
+            .send({ referenceNumber: '123', upiApp: 'Google Pay' }),
+        ]);
+      expect(custVerify.status).toBe(403);
+      expect(mgrVerify.status).toBe(403);
+      expect(directPaidBypass.status).toBe(400);
+      expect(earlyShip.status).toBe(400);
+      expect(otherSubmit.status).toBe(403);
+      expect(shortUtr.status).toBe(422);
+
+      // 4. Customer submits valid UTR -> moves strictly to Pending Verification (never Paid)
+      const sub1 = await request(app)
+        .post(`/api/payments/${upiOrder.id}/upi/submit-reference`)
+        .set('Authorization', `Bearer ${customer1Token}`)
+        .send({ referenceNumber: 'UTR433412345678', upiApp: 'Google Pay', note: 'Paid from GPay' });
+      expect(sub1.status).toBe(200);
+      expect(sub1.body.data.paymentStatus).toBe('Pending Verification');
+      expect(sub1.body.data.submittedReference).toBe('UTR433412345678');
+
+      // Idempotent duplicate submission of same reference on same order
+      const subDupSameOrder = await request(app)
+        .post(`/api/payments/${upiOrder.id}/upi/submit-reference`)
+        .set('Authorization', `Bearer ${customer1Token}`)
+        .send({ referenceNumber: 'UTR433412345678', upiApp: 'Google Pay' });
+      expect(subDupSameOrder.status).toBe(200);
+      expect(subDupSameOrder.body.data.alreadySubmitted).toBe(true);
+
+      // Duplicate UTR submitted on another order is blocked with 409
+      const subDupOtherOrder = await request(app)
+        .post(`/api/payments/${upiOrder2Id}/upi/submit-reference`)
+        .set('Authorization', `Bearer ${customer2Token}`)
+        .send({ referenceNumber: 'UTR433412345678', upiApp: 'PhonePe' });
+      expect(subDupOtherOrder.status).toBe(409);
+
+      // Customer-submitted reference is distinct from verified gatewayPaymentId (still null)
+      const beforeVerifyDetail = await request(app)
+        .get(`/api/orders/${upiOrder.id}`)
+        .set('Authorization', `Bearer ${customer1Token}`);
+      expect(beforeVerifyDetail.body.data.order.paymentStatus).toBe('Pending Verification');
+      expect(beforeVerifyDetail.body.data.order.payments[0].submittedReference).toBe('UTR433412345678');
+      expect(beforeVerifyDetail.body.data.order.payments[0].gatewayPaymentId).toBeNull();
+
+      // 5. Admin rejects invalid UTR -> transitions paymentStatus to Failed, keeps order Pending
+      const rejectRes = await request(app)
+        .post(`/api/payments/${upiOrder.id}/upi/reject`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ reason: 'UTR not matched in IDBI Bank statement' });
+      expect(rejectRes.status).toBe(200);
+      expect(rejectRes.body.data.paymentStatus).toBe('Failed');
+
+      // Customer re-submits corrected UTR after rejection
+      const resubRes = await request(app)
+        .post(`/api/payments/${upiOrder.id}/upi/submit-reference`)
+        .set('Authorization', `Bearer ${customer1Token}`)
+        .send({ referenceNumber: 'UTR555566667777', upiApp: 'BHIM' });
+      expect(resubRes.status).toBe(200);
+      expect(resubRes.body.data.paymentStatus).toBe('Pending Verification');
+
+      // Filter endpoint finds Pending Verification orders for admin
+      const adminListRes = await request(app)
+        .get('/api/orders?paymentStatus=Pending+Verification')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(adminListRes.status).toBe(200);
+      expect(adminListRes.body.data.orders.some((o) => o.id === upiOrder.id)).toBe(true);
+
+      // 6. Admin verifies valid UPI claim -> marks Paid, Confirmed, records verifier & distinct UTR
+      const verifyRes = await request(app)
+        .post(`/api/payments/${upiOrder.id}/upi/verify`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ note: 'Confirmed in IDBI PRIME SERVICES statement' });
+      expect(verifyRes.status).toBe(200);
+      expect(verifyRes.body.data.paymentStatus).toBe('Paid');
+      expect(verifyRes.body.data.verifiedReference).toBe('UTR555566667777');
+
+      // Double verification blocked cleanly
+      const doubleVerify = await request(app)
+        .post(`/api/payments/${upiOrder.id}/upi/verify`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({});
+      expect(doubleVerify.status).toBe(409);
+
+      const verifiedDetail = await request(app)
+        .get(`/api/orders/${upiOrder.id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(verifiedDetail.status).toBe(200);
+      expect(verifiedDetail.body.data.order.paymentStatus).toBe('Paid');
+      expect(verifiedDetail.body.data.order.orderStatus).toBe('Confirmed');
+      expect(verifiedDetail.body.data.order.payments[0].gatewayPaymentId).toBe('UTR555566667777');
+      expect(verifiedDetail.body.data.order.payments[0].verifiedBy?.id).toBeTruthy();
+      expect(verifiedDetail.body.data.order.payments[0].rawPayload.history.length).toBe(4);
+    });
+  });
+
+  describe('Master Prompt 2: Domain, Business Info Settings CRUD & Automated Email Notifications', () => {
+    const flushAsync = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+    afterAll(() => {
+      resetEmailTransporterOverride();
+    });
+
+    it('exposes public store settings safely without secrets and restricts email-status to Admin', async () => {
+      const pubRes = await request(app).get('/api/settings/public');
+      expect(pubRes.status).toBe(200);
+      expect(pubRes.body.data.settings.storeUrl).toBe('https://laprimora.in');
+      expect(pubRes.body.data.settings.officialEmail).toBe('laprimoraclothing@gmail.com');
+      expect(pubRes.body.data.settings.country).toBe('India');
+      expect(pubRes.body.data.settings.currency).toBe('INR');
+      expect(pubRes.body.data.settings.paymentMethods.upiVpa).toBe('primeservices@idbi');
+      expect(Array.isArray(pubRes.body.data.settings.socials)).toBe(true);
+      expect(pubRes.body.data.settings.socials).toEqual([]);
+      expect(pubRes.body.data.settings.gstin).toBeUndefined();
+      expect(pubRes.body.data.settings.pan).toBeUndefined();
+
+      const custEmailStatus = await request(app)
+        .get('/api/settings/email-status')
+        .set('Authorization', `Bearer ${customer1Token}`);
+      expect(custEmailStatus.status).toBe(403);
+
+      const staffEmailStatus = await request(app)
+        .get('/api/settings/email-status')
+        .set('Authorization', `Bearer ${staffToken}`);
+      expect(staffEmailStatus.status).toBe(403);
+
+      const adminEmailStatus = await request(app)
+        .get('/api/settings/email-status')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(adminEmailStatus.status).toBe(200);
+      expect(adminEmailStatus.body.data.emailConfigStatus.officialEmail).toBe('laprimoraclothing@gmail.com');
+      expect(typeof adminEmailStatus.body.data.emailConfigStatus.configured).toBe('boolean');
+      expect(adminEmailStatus.body.data.emailConfigStatus.password).toBeUndefined();
+    });
+
+    it('supports Admin add/edit/toggle/delete of dynamic business info & rejects unsafe URLs', async () => {
+      const unauthPut = await request(app)
+        .put('/api/settings/store')
+        .set('Authorization', `Bearer ${customer1Token}`)
+        .send({ websiteName: 'Hacked Boutique' });
+      expect(unauthPut.status).toBe(403);
+
+      const badUrlPut = await request(app)
+        .put('/api/settings/store')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          socials: [{ id: 'soc_bad', platform: 'Instagram', url: 'javascript:alert(1)', enabled: true }],
+        });
+      expect(badUrlPut.status).toBe(422);
+
+      // Add dynamic socials, useful links, contact details & announcement
+      const addRes = await request(app)
+        .put('/api/settings/store')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          websiteName: 'La Primorà Atelier',
+          supportPhone: '+91 98200 55555',
+          whatsappNumber: '+91 98200 55555',
+          city: 'Mumbai',
+          state: 'Maharashtra',
+          postalCode: '400001',
+          announcementText: 'Festive Silk Dispatch Active Across India',
+          footerDescription: 'Curated modern Indian elegance.',
+          socials: [
+            { id: 'soc_ig', platform: 'Instagram', url: 'https://instagram.com/laprimora', handle: '@laprimora', enabled: true },
+            { id: 'soc_yt', platform: 'YouTube', url: 'https://youtube.com/@laprimora', handle: '@laprimora', enabled: false },
+          ],
+          usefulLinks: [
+            { id: 'lnk_size', label: 'Size Guide', url: '/shop', enabled: true },
+            { id: 'lnk_priv', label: 'VIP Preview', url: '/shop?tag=vip', enabled: false },
+          ],
+        });
+      expect(addRes.status).toBe(200);
+      expect(addRes.body.data.settings.supportPhone).toBe('+91 98200 55555');
+      expect(addRes.body.data.settings.socials).toHaveLength(2);
+      expect(addRes.body.data.settings.usefulLinks).toHaveLength(2);
+
+      // Public API exposes only enabled socials and enabled usefulLinks
+      const pubAfterAdd = await request(app).get('/api/settings/public');
+      expect(pubAfterAdd.status).toBe(200);
+      expect(pubAfterAdd.body.data.settings.socials.map((s) => s.id)).toEqual(['soc_ig']);
+      expect(pubAfterAdd.body.data.settings.usefulLinks.map((l) => l.id)).toEqual(['lnk_size']);
+      expect(pubAfterAdd.body.data.settings.supportPhone).toBe('+91 98200 55555');
+
+      // Delete optional phone, whatsapp, and remove social item
+      const clearRes = await request(app)
+        .put('/api/settings/store')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          supportPhone: null,
+          whatsappNumber: null,
+          city: null,
+          state: null,
+          postalCode: null,
+          socials: [],
+          usefulLinks: [],
+        });
+      expect(clearRes.status).toBe(200);
+      expect(clearRes.body.data.settings.supportPhone).toBeNull();
+      expect(clearRes.body.data.settings.whatsappNumber).toBeNull();
+      expect(clearRes.body.data.settings.socials).toEqual([]);
+      expect(clearRes.body.data.settings.usefulLinks).toEqual([]);
+    });
+
+    it('gracefully skips SMTP when unconfigured without breaking registration or checkout', async () => {
+      resetEmailTransporterOverride();
+      expect(isSmtpConfigured()).toBe(false);
+
+      const uncfgReg = await request(app).post('/api/auth/register').send({
+        name: 'Asha Mehta',
+        email: 'asha.unconfigured@example.com',
+        password: 'Password123',
+        phone: '+91 98200 10099',
+        city: 'Pune',
+      });
+      expect(uncfgReg.status).toBe(201);
+      expect(uncfgReg.body.data.user.email).toBe('asha.unconfigured@example.com');
+    });
+
+    it('sends escaped automated emails with mocked transport, blocks pre-verify UPI email, deduplicates, & handles failures safely', async () => {
+      const sentMails = [];
+      setEmailTransporterOverride({
+        sendMail: async (mail) => {
+          sentMails.push(mail);
+          return { messageId: `mock_${sentMails.length}` };
+        },
+      });
+
+      expect(escapeHtml('<script>alert("xss")</script>')).toBe(
+        '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;'
+      );
+
+      // Ensure emailPreferences are all enabled
+      await request(app)
+        .put('/api/settings/store')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          emailPreferences: {
+            welcomeEmail: true,
+            orderConfirmation: true,
+            paymentConfirmation: true,
+            orderCancellation: true,
+            returnRefund: true,
+          },
+        });
+
+      // 1. Welcome email with HTML escaping
+      const regRes = await request(app).post('/api/auth/register').send({
+        name: '<img src=x onerror=alert(1)> Kavya',
+        email: 'kavya.mailtest@example.com',
+        password: 'Password123',
+        phone: '+91 98200 10111',
+        city: 'Jaipur',
+      });
+      expect(regRes.status).toBe(201);
+      const kavyaToken = regRes.body.data.accessToken;
+      await flushAsync();
+
+      const welcomeMail = sentMails.find((m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes('Welcome'));
+      expect(welcomeMail).toBeTruthy();
+      expect(welcomeMail.html).toContain('&lt;img src=x onerror=alert(1)&gt; Kavya');
+      expect(welcomeMail.html).not.toContain('<img src=x');
+
+      // 2. Password reset email
+      const forgotRes = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: 'kavya.mailtest@example.com' });
+      expect(forgotRes.status).toBe(200);
+      await flushAsync();
+      const resetMail = sentMails.find((m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes('Reset'));
+      expect(resetMail).toBeTruthy();
+      expect(resetMail.html).toContain('reset-password?token=');
+
+      // 3. UPI Order Confirmation -> sent on order creation, Payment Confirmation NOT sent yet
+      const orderCreate = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${kavyaToken}`)
+        .send({
+          shippingAddress: {
+            fullName: 'Kavya Rao',
+            phone: '+91 98200 10111',
+            street: '10 MI Road',
+            city: 'Jaipur',
+            state: 'Rajasthan',
+            pincode: '302001',
+            country: 'India',
+          },
+          items: [{ productId, variantId, size: 'M', color: 'Crimson', quantity: 1 }],
+          paymentMethod: 'UPI (IDBI QR)',
+        });
+      expect(orderCreate.status).toBe(201);
+      const kavyaOrder = orderCreate.body.data.order;
+      await flushAsync();
+
+      const orderConfirmMails = sentMails.filter(
+        (m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes(`Order #${kavyaOrder.orderNumber} Received`)
+      );
+      expect(orderConfirmMails).toHaveLength(1);
+      expect(orderConfirmMails[0].html).toContain(kavyaOrder.orderNumber);
+
+      // Duplicate protection check on same order eventKey
+      const fullOrderRow = await prisma.order.findUnique({
+        where: { id: kavyaOrder.id },
+        include: { items: true, user: { select: { name: true, email: true } } },
+      });
+      await sendOrderConfirmationEmail({ order: fullOrderRow });
+      const orderConfirmMailsAfterDup = sentMails.filter(
+        (m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes(`Order #${kavyaOrder.orderNumber} Received`)
+      );
+      expect(orderConfirmMailsAfterDup).toHaveLength(1);
+
+      // Customer submits UTR -> still Pending Verification -> NO Payment Confirmed email yet
+      const submitUtr = await request(app)
+        .post(`/api/payments/${kavyaOrder.id}/upi/submit-reference`)
+        .set('Authorization', `Bearer ${kavyaToken}`)
+        .send({ referenceNumber: 'UTR777788889999', upiApp: 'GPay' });
+      expect(submitUtr.status).toBe(200);
+      await flushAsync();
+
+      const payMailsBeforeVerify = sentMails.filter(
+        (m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes('Payment Confirmed')
+      );
+      expect(payMailsBeforeVerify).toHaveLength(0);
+
+      // Admin verifies UTR -> NOW sends Payment Confirmed email with verified reference
+      const verifyUtr = await request(app)
+        .post(`/api/payments/${kavyaOrder.id}/upi/verify`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ note: 'Verified in IDBI bank portal' });
+      expect(verifyUtr.status).toBe(200);
+      await flushAsync();
+
+      const payMailsAfterVerify = sentMails.filter(
+        (m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes('Payment Confirmed')
+      );
+      expect(payMailsAfterVerify).toHaveLength(1);
+      expect(payMailsAfterVerify[0].html).toContain('UTR777788889999');
+
+      // 4. Advance order -> Delivered -> Return -> Completed (Refund) -> sends Return Update & Refund email on Processed
+      for (const status of ['Processing', 'Shipped', 'Delivered']) {
+        const stepRes = await request(app)
+          .patch(`/api/orders/${kavyaOrder.id}/status`)
+          .set('Authorization', `Bearer ${managerToken}`)
+          .send({ status });
+        expect(stepRes.status).toBe(200);
+      }
+
+      const retReq = await request(app)
+        .post('/api/returns')
+        .set('Authorization', `Bearer ${kavyaToken}`)
+        .send({ orderId: kavyaOrder.id, requestType: 'Return', quantity: 1, reason: 'Fit adjustment needed' });
+      expect(retReq.status).toBe(201);
+
+      const completeRet = await request(app)
+        .patch(`/api/returns/${retReq.body.data.returnRequest.id}/status`)
+        .set('Authorization', `Bearer ${managerToken}`)
+        .send({ status: 'Completed', initiateRefund: true });
+      expect(completeRet.status).toBe(200);
+      await flushAsync();
+
+      const retMail = sentMails.find(
+        (m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes('Return')
+      );
+      expect(retMail).toBeTruthy();
+
+      // Refund email only triggers for status === 'Processed', ignored for Initiated
+      const refundRow = await prisma.refund.findFirst({ where: { orderId: kavyaOrder.id } });
+      expect(refundRow).toBeTruthy();
+      const countBeforeInitiated = sentMails.length;
+      await sendRefundCompletedEmail({ order: fullOrderRow, refund: { ...refundRow, status: 'Initiated' } });
+      expect(sentMails.length).toBe(countBeforeInitiated);
+
+      await sendRefundCompletedEmail({ order: fullOrderRow, refund: { ...refundRow, status: 'Processed' } });
+      const processedRefundMail = sentMails.find(
+        (m) => m.to === 'kavya.mailtest@example.com' && m.subject.includes('Refund Processed')
+      );
+      expect(processedRefundMail).toBeTruthy();
+
+      // 5. Order Cancellation email on new order
+      const ordCancelCreate = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${kavyaToken}`)
+        .send({
+          shippingAddress: {
+            fullName: 'Kavya Rao',
+            phone: '+91 98200 10111',
+            street: '10 MI Road',
+            city: 'Jaipur',
+            state: 'Rajasthan',
+            pincode: '302001',
+            country: 'India',
+          },
+          items: [{ productId, variantId, size: 'M', color: 'Crimson', quantity: 1 }],
+          paymentMethod: 'Cash on Delivery',
+        });
+      expect(ordCancelCreate.status).toBe(201);
+      const cancelRes = await request(app)
+        .post(`/api/orders/${ordCancelCreate.body.data.order.id}/cancel`)
+        .set('Authorization', `Bearer ${kavyaToken}`)
+        .send({ reason: 'Ordered wrong size' });
+      expect(cancelRes.status).toBe(200);
+      await flushAsync();
+
+      const cancelMail = sentMails.find(
+        (m) =>
+          m.to === 'kavya.mailtest@example.com' &&
+          m.subject.includes(`Order #${ordCancelCreate.body.data.order.orderNumber} Cancelled`)
+      );
+      expect(cancelMail).toBeTruthy();
+
+      // 6. Disabling emailPreferences.orderConfirmation suppresses confirmation email cleanly
+      await request(app)
+        .put('/api/settings/store')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          emailPreferences: {
+            welcomeEmail: true,
+            orderConfirmation: false,
+            paymentConfirmation: true,
+            orderCancellation: true,
+            returnRefund: true,
+          },
+        });
+      const countBeforePrefOff = sentMails.length;
+      const ordPrefOff = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${kavyaToken}`)
+        .send({
+          shippingAddress: {
+            fullName: 'Kavya Rao',
+            phone: '+91 98200 10111',
+            street: '10 MI Road',
+            city: 'Jaipur',
+            state: 'Rajasthan',
+            pincode: '302001',
+            country: 'India',
+          },
+          items: [{ productId, variantId, size: 'M', color: 'Crimson', quantity: 1 }],
+          paymentMethod: 'Cash on Delivery',
+        });
+      expect(ordPrefOff.status).toBe(201);
+      await flushAsync();
+      expect(sentMails.length).toBe(countBeforePrefOff);
+
+      // 7. SMTP failure is non-blocking and logs EMAIL_DELIVERY_FAILED in AuditLog
+      await request(app)
+        .put('/api/settings/store')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          emailPreferences: {
+            welcomeEmail: true,
+            orderConfirmation: true,
+            paymentConfirmation: true,
+            orderCancellation: true,
+            returnRefund: true,
+          },
+        });
+      setEmailTransporterOverride({
+        sendMail: async () => {
+          throw new Error('Simulated SMTP outage');
+        },
+      });
+      const ordFailMail = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${kavyaToken}`)
+        .send({
+          shippingAddress: {
+            fullName: 'Kavya Rao',
+            phone: '+91 98200 10111',
+            street: '10 MI Road',
+            city: 'Jaipur',
+            state: 'Rajasthan',
+            pincode: '302001',
+            country: 'India',
+          },
+          items: [{ productId, variantId, size: 'M', color: 'Crimson', quantity: 1 }],
+          paymentMethod: 'Cash on Delivery',
+        });
+      expect(ordFailMail.status).toBe(201);
+      await flushAsync();
+
+      const failAudit = await prisma.auditLog.findFirst({
+        where: {
+          action: 'EMAIL_DELIVERY_FAILED',
+          entityType: 'Email',
+          summary: `ORDER_CONFIRM:${ordFailMail.body.data.order.id}`,
+        },
+      });
+      expect(failAudit).toBeTruthy();
+
+      resetEmailTransporterOverride();
     });
   });
 });

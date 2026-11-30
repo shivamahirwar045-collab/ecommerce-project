@@ -247,12 +247,16 @@ export const listProducts = async (query = {}, viewerUser = null) => {
   if (query.onSale === 'true' || query.onSale === true) where.onSale = true;
   if (query.flashSale === 'true' || query.flashSale === true) where.flashSale = true;
 
-  if (query.minPrice !== undefined || query.maxPrice !== undefined) {
+  const hasMinPrice =
+    query.minPrice !== undefined && query.minPrice !== null && query.minPrice !== '';
+  const hasMaxPrice =
+    query.maxPrice !== undefined && query.maxPrice !== null && query.maxPrice !== '';
+  if (hasMinPrice || hasMaxPrice) {
     where.price = {};
-    if (query.minPrice !== undefined && query.minPrice !== '') {
+    if (hasMinPrice) {
       where.price.gte = Number(query.minPrice);
     }
-    if (query.maxPrice !== undefined && query.maxPrice !== '') {
+    if (hasMaxPrice) {
       where.price.lte = Number(query.maxPrice);
     }
   }

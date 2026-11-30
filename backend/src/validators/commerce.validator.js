@@ -92,6 +92,41 @@ export const razorpayVerifySchema = {
   }),
 };
 
+export const submitUpiReferenceSchema = {
+  params: z.object({ orderId: z.string().trim().min(1) }),
+  body: z.object({
+    referenceNumber: z
+      .string()
+      .trim()
+      .min(8, 'UPI UTR / Transaction Reference must be at least 8 characters')
+      .max(40, 'UPI UTR / Transaction Reference cannot exceed 40 characters')
+      .regex(/^[A-Za-z0-9-]+$/, 'UPI reference must contain only letters, numbers, or hyphens'),
+    upiApp: z.string().trim().max(40).optional(),
+    note: z.string().trim().max(255).optional(),
+  }),
+};
+
+export const verifyUpiPaymentSchema = {
+  params: z.object({ orderId: z.string().trim().min(1) }),
+  body: z.object({
+    verifiedReference: z
+      .string()
+      .trim()
+      .min(8, 'Verified UTR reference must be at least 8 characters')
+      .max(40)
+      .regex(/^[A-Za-z0-9-]+$/, 'UPI reference must contain only letters, numbers, or hyphens')
+      .optional(),
+    note: z.string().trim().max(255).optional(),
+  }),
+};
+
+export const rejectUpiPaymentSchema = {
+  params: z.object({ orderId: z.string().trim().min(1) }),
+  body: z.object({
+    reason: z.string().trim().min(3, 'Rejection reason is required').max(255),
+  }),
+};
+
 export const createRefundSchema = {
   params: z.object({ orderId: z.string().trim().min(1) }),
   body: z.object({

@@ -8,6 +8,9 @@ export const orderService = {
       const endpoint = isCustomerScope ? '/orders/my-orders' : '/orders';
       const queryParams = {
         ...(params.status && params.status !== 'All' ? { status: params.status } : {}),
+        ...(params.paymentStatus && params.paymentStatus !== 'All'
+          ? { paymentStatus: params.paymentStatus }
+          : {}),
         ...(params.search ? { search: params.search } : {}),
         ...(params.page ? { page: params.page } : {}),
         ...(params.limit ? { limit: params.limit } : {}),
@@ -179,6 +182,57 @@ export const orderService = {
       return {
         success: false,
         message: extractApiErrorMessage(err, 'Payment verification failed'),
+      };
+    }
+  },
+
+  submitUpiReference: async (orderId, payload) => {
+    try {
+      const res = await api.post(`/payments/${orderId}/upi/submit-reference`, payload);
+      return {
+        success: true,
+        data: res.data?.data,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to submit UPI reference'),
+        code: err?.response?.data?.error?.code,
+      };
+    }
+  },
+
+  verifyUpiPayment: async (orderId, payload = {}) => {
+    try {
+      const res = await api.post(`/payments/${orderId}/upi/verify`, payload);
+      return {
+        success: true,
+        data: res.data?.data,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to verify UPI payment'),
+        code: err?.response?.data?.error?.code,
+      };
+    }
+  },
+
+  rejectUpiPayment: async (orderId, payload) => {
+    try {
+      const res = await api.post(`/payments/${orderId}/upi/reject`, payload);
+      return {
+        success: true,
+        data: res.data?.data,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to reject UPI payment'),
+        code: err?.response?.data?.error?.code,
       };
     }
   },

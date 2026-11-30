@@ -7,6 +7,8 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5050),
   FRONTEND_URL: z.string().default('http://localhost:3000'),
+  SITE_URL: z.string().optional().default('https://laprimora.in'),
+  CORS_ORIGINS: z.string().optional().default(''),
 
   DATABASE_URL: z.string().optional().default(''),
 
@@ -14,6 +16,8 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().optional().default(''),
   JWT_ACCESS_EXPIRES_IN: z.string().optional().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().optional().default('7d'),
+  COOKIE_DOMAIN: z.string().optional().default(''),
+  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none', '']).optional().default(''),
 
   RAZORPAY_KEY_ID: z.string().optional().default(''),
   RAZORPAY_KEY_SECRET: z.string().optional().default(''),
@@ -21,6 +25,13 @@ const envSchema = z.object({
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
   CLOUDINARY_API_KEY: z.string().optional().default(''),
   CLOUDINARY_API_SECRET: z.string().optional().default(''),
+
+  EMAIL_HOST: z.string().optional().default(''),
+  EMAIL_PORT: z.string().optional().default(''),
+  EMAIL_USER: z.string().optional().default(''),
+  EMAIL_PASSWORD: z.string().optional().default(''),
+  EMAIL_FROM: z.string().optional().default(''),
+  EMAIL_FROM_NAME: z.string().optional().default('La Primorà'),
 
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: z.string().optional().default(''),

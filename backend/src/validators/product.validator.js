@@ -6,6 +6,11 @@ const optionalNonNegNumber = z.preprocess(
   z.coerce.number().nonnegative().nullable().optional()
 );
 
+const queryNonNegNumber = z.preprocess(
+  (v) => (v === '' || v === null || v === undefined ? undefined : v),
+  z.coerce.number().nonnegative().optional()
+);
+
 const optionalTrimmedString = (max) =>
   z.preprocess(
     (v) => {
@@ -72,8 +77,8 @@ export const listProductsQuerySchema = {
         'stock',
       ])
       .optional(),
-    minPrice: optionalNonNegNumber,
-    maxPrice: optionalNonNegNumber,
+    minPrice: queryNonNegNumber,
+    maxPrice: queryNonNegNumber,
   }),
 };
 

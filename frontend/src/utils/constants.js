@@ -45,6 +45,8 @@ export const STATUS_COLORS = {
   Confirmed: { bg: 'bg-brand-50', text: 'text-brand-700', border: 'border-brand-200', dot: 'bg-brand-600' },
   Pending: { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200', dot: 'bg-amber-500' },
   'Pending (COD)': { bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200', dot: 'bg-amber-500' },
+  'Pending Verification': { bg: 'bg-amber-50', text: 'text-amber-800', border: 'border-amber-300', dot: 'bg-amber-500' },
+  Failed: { bg: 'bg-roseDanger-50', text: 'text-roseDanger-600', border: 'border-roseDanger-200', dot: 'bg-roseDanger-500' },
   Cancelled: { bg: 'bg-roseDanger-50', text: 'text-roseDanger-600', border: 'border-roseDanger-200', dot: 'bg-roseDanger-500' },
   Refunded: { bg: 'bg-surface-muted', text: 'text-slateText-muted', border: 'border-surface-border', dot: 'bg-slateText-muted' },
   Returned: { bg: 'bg-coral-50', text: 'text-coral-700', border: 'border-coral-200', dot: 'bg-coral-500' },

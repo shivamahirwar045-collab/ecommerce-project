@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /customer
+Disallow: /settings/
+Disallow: /analytics/
+Disallow: /reports
+Disallow: /api/
+
+Sitemap: https://laprimora.in/sitemap.xml

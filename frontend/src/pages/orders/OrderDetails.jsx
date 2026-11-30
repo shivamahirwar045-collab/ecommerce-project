@@ -15,6 +15,7 @@ import { Button } from '../../components/common/Button';
 import { StatusBadge } from '../../components/common/StatusBadge';
 import { Modal } from '../../components/common/Modal';
 import { LaPrimoraLogo } from '../../components/common/KiaanLogo';
+import { UpiPaymentPanel } from '../../components/storefront/UpiPaymentPanel';
 import { orderService } from '../../services/orderService';
 import { formatCurrency, formatDateTime } from '../../utils/formatters';
 import { useToast } from '../../context/ToastContext';
@@ -26,13 +27,18 @@ export const OrderDetails = () => {
   const toast = useToast();
   const { user } = useAuth();
   const isCustomer = user?.role === 'Customer';
+  const isAdmin = user?.role === 'Admin';
 
   const [order, setOrder] = useState(null);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
+  const [verifyingUpi, setVerifyingUpi] = useState(false);
+  const [rejectingUpi, setRejectingUpi] = useState(false);
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [newStatus, setNewStatus] = useState('');
   const [trackingNumber, setTrackingNumber] = useState('');
+  const [adminVerifiedRef, setAdminVerifiedRef] = useState('');
+  const [adminPaymentNote, setAdminPaymentNote] = useState('');
 
   const fetchOrder = async () => {
     try {
@@ -42,6 +48,8 @@ export const OrderDetails = () => {
         setOrder(res.data);
         setNewStatus(res.data.orderStatus);
         setTrackingNumber(res.data.trackingNumber || '');
+        const upiRec = res.data.payments?.find((p) => p.gateway === 'upi_direct');
+        setAdminVerifiedRef(upiRec?.submittedReference || '');
       } else {
         toast.error(res.message || 'Order not found');
         navigate('/orders');
@@ -95,9 +103,65 @@ export const OrderDetails = () => {
     }
   };
 
+  const handleVerifyUpiPayment = async () => {
+    if (verifyingUpi || rejectingUpi) return;
+    try {
+      setVerifyingUpi(true);
+      const res = await orderService.verifyUpiPayment(order.id || order._id, {
+        verifiedReference: adminVerifiedRef.trim() || undefined,
+        note: adminPaymentNote.trim() || undefined,
+      });
+      if (res.success) {
+        toast.success('UPI payment verified and order confirmed');
+        setAdminPaymentNote('');
+        window.dispatchEvent(new Event('kiaan-orders-updated'));
+        fetchOrder();
+      } else {
+        toast.error(res.message || 'Failed to verify UPI payment');
+      }
+    } finally {
+      setVerifyingUpi(false);
+    }
+  };
+
+  const handleRejectUpiPayment = async () => {
+    if (verifyingUpi || rejectingUpi) return;
+    const reason = adminPaymentNote.trim();
+    if (reason.length < 3) {
+      toast.error('Please enter a brief rejection reason (e.g. UTR not found in IDBI statement).');
+      return;
+    }
+    try {
+      setRejectingUpi(true);
+      const res = await orderService.rejectUpiPayment(order.id || order._id, { reason });
+      if (res.success) {
+        toast.info('UPI payment claim rejected. Customer can submit a valid UTR.');
+        setAdminPaymentNote('');
+        window.dispatchEvent(new Event('kiaan-orders-updated'));
+        fetchOrder();
+      } else {
+        toast.error(res.message || 'Failed to reject UPI payment');
+      }
+    } finally {
+      setRejectingUpi(false);
+    }
+  };
+
   if (loading || !order) {
     return <div className="h-96 rounded-2xl bg-surface-muted animate-pulse" />;
   }
+
+  const upiPayment = order.payments?.find((p) => p.gateway === 'upi_direct');
+  const isUpiOrder =
+    Boolean(upiPayment) || String(order.paymentMethod || '').toLowerCase().includes('upi');
+  const showCustomerUpiPanel =
+    isCustomer &&
+    isUpiOrder &&
+    order.paymentStatus !== 'Paid' &&
+    !['Cancelled', 'Returned'].includes(order.orderStatus);
+  const upiHistory = Array.isArray(upiPayment?.rawPayload?.history)
+    ? upiPayment.rawPayload.history
+    : [];
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto animate-fade-in">
@@ -153,6 +217,10 @@ export const OrderDetails = () => {
           })}
         </div>
       </div>
+
+      {showCustomerUpiPanel && (
+        <UpiPaymentPanel order={order} onSubmitted={() => fetchOrder()} />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 space-y-6">
@@ -322,9 +390,144 @@ export const OrderDetails = () => {
             </div>
 
             <div className="flex items-center justify-between text-xs">
-              <span className="text-slateText-muted font-medium">Total Paid:</span>
+              <span className="text-slateText-muted font-medium">Order Amount:</span>
               <span className="font-bold text-slateText-main">{formatCurrency(order.totalAmount)}</span>
             </div>
+
+            {isUpiOrder && (
+              <div className="pt-3 border-t border-surface-border space-y-2.5 text-xs">
+                <div className="p-3 rounded-xl bg-surface-bg border border-surface-border space-y-1">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-slateText-muted">
+                    Customer-Submitted Claim
+                  </p>
+                  {upiPayment?.submittedReference ? (
+                    <>
+                      <p className="font-mono font-bold text-slateText-main">
+                        UTR: {upiPayment.submittedReference}
+                      </p>
+                      <p className="text-[11px] text-slateText-muted">
+                        App: {upiPayment.submittedUpiApp || 'UPI App'}
+                        {upiPayment.submittedAt ? ` • ${formatDateTime(upiPayment.submittedAt)}` : ''}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-[11px] text-slateText-muted">
+                      No UPI reference submitted by customer yet.
+                    </p>
+                  )}
+                </div>
+
+                {(upiPayment?.gatewayPaymentId || upiPayment?.verifiedAt) && (
+                  <div
+                    className={`p-3 rounded-xl border space-y-1 ${
+                      order.paymentStatus === 'Paid'
+                        ? 'bg-emeraldGreen-50 border-emeraldGreen-200'
+                        : 'bg-roseDanger-50 border-roseDanger-200'
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slateText-muted">
+                      {order.paymentStatus === 'Paid'
+                        ? 'Admin-Verified Settlement'
+                        : 'Last Verification Review'}
+                    </p>
+                    {upiPayment.gatewayPaymentId && (
+                      <p className="font-mono font-bold text-emeraldGreen-800">
+                        Verified UTR: {upiPayment.gatewayPaymentId}
+                      </p>
+                    )}
+                    {upiPayment.verifiedBy?.name && (
+                      <p className="text-[11px] text-slateText-main">
+                        Reviewed by: <strong>{upiPayment.verifiedBy.name}</strong>
+                        {upiPayment.verifiedAt ? ` • ${formatDateTime(upiPayment.verifiedAt)}` : ''}
+                      </p>
+                    )}
+                    {upiPayment.verificationNote && (
+                      <p className="text-[11px] text-slateText-muted">
+                        Note: {upiPayment.verificationNote}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {isAdmin &&
+                  order.paymentStatus !== 'Paid' &&
+                  !['Cancelled', 'Returned'].includes(order.orderStatus) && (
+                    <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2.5">
+                      <p className="text-[11px] font-bold text-amber-900">
+                        Admin Manual UPI Verification
+                      </p>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slateText-muted mb-1">
+                          Confirmed UTR Reference
+                        </label>
+                        <input
+                          type="text"
+                          value={adminVerifiedRef}
+                          onChange={(e) => setAdminVerifiedRef(e.target.value)}
+                          placeholder="Enter/confirm 12-digit UTR"
+                          className="w-full px-3 py-1.5 rounded-lg border border-surface-border bg-white text-xs font-mono outline-none focus:border-brand-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold uppercase text-slateText-muted mb-1">
+                          Verification Note / Rejection Reason
+                        </label>
+                        <input
+                          type="text"
+                          value={adminPaymentNote}
+                          onChange={(e) => setAdminPaymentNote(e.target.value)}
+                          placeholder="Matched in IDBI Bank / Reason if rejecting"
+                          className="w-full px-3 py-1.5 rounded-lg border border-surface-border bg-white text-xs outline-none focus:border-brand-500"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <Button
+                          size="xs"
+                          variant="success"
+                          onClick={handleVerifyUpiPayment}
+                          disabled={verifyingUpi || rejectingUpi}
+                        >
+                          {verifyingUpi ? 'Verifying...' : 'Verify UPI Payment'}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="danger"
+                          onClick={handleRejectUpiPayment}
+                          disabled={verifyingUpi || rejectingUpi}
+                        >
+                          {rejectingUpi ? 'Rejecting...' : 'Reject Claim'}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                {!isCustomer && upiHistory.length > 0 && (
+                  <div className="pt-2 space-y-1.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slateText-muted">
+                      Verification History
+                    </p>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {upiHistory.map((h, i) => (
+                        <div
+                          key={i}
+                          className="text-[10px] p-2 rounded-lg bg-surface-bg border border-surface-border flex flex-col gap-0.5"
+                        >
+                          <span className="font-bold text-slateText-main">
+                            {h.action} — {h.verifiedReference || h.reference || h.submittedReference || ''}
+                          </span>
+                          {(h.reason || h.note) && (
+                            <span className="text-slateText-muted">{h.reason || h.note}</span>
+                          )}
+                          {h.at && (
+                            <span className="text-slateText-muted">{formatDateTime(h.at)}</span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

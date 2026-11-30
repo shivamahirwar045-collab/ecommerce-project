@@ -9,7 +9,7 @@ import {
   signAccessToken,
 } from '../utils/jwt.js';
 import { comparePassword, hashPassword } from '../utils/password.js';
-import { isSmtpConfigured, sendPasswordResetEmail } from './email.service.js';
+import { isSmtpConfigured, sendPasswordResetEmail, sendWelcomeEmail } from './email.service.js';
 import { ensureDefaultPermissions, getPermissionsForRole } from './rbac.service.js';
 
 export const REFRESH_COOKIE_NAME = 'laprimora_refresh_token';
@@ -20,7 +20,10 @@ const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
 export const getRefreshCookieOptions = (rememberMe = false) => ({
   httpOnly: true,
   secure: env.NODE_ENV === 'production',
-  sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+  sameSite:
+    env.COOKIE_SAME_SITE ||
+    (env.NODE_ENV === 'production' ? 'lax' : 'lax'),
+  ...(env.COOKIE_DOMAIN ? { domain: env.COOKIE_DOMAIN } : {}),
   path: '/api',
   maxAge: rememberMe ? REMEMBER_ME_REFRESH_TTL_MS : DEFAULT_REFRESH_TTL_MS,
 });
@@ -166,6 +169,8 @@ export const registerCustomer = async (input, meta = {}) => {
 
   const session = await issueSessionTokens(createdUser, meta, false);
   const userPayload = await buildAuthUserPayload(createdUser);
+
+  await sendWelcomeEmail({ user: userPayload }).catch(() => {});
 
   return {
     user: userPayload,
@@ -462,7 +467,10 @@ export const requestPasswordReset = async (email) => {
     });
   });
 
-  const primaryFrontendOrigin = env.FRONTEND_URL.split(',')[0].trim();
+  const primaryFrontendOrigin =
+    env.NODE_ENV === 'production'
+      ? (env.SITE_URL || env.FRONTEND_URL.split(',')[0].trim() || 'https://laprimora.in').replace(/\/+$/, '')
+      : (env.FRONTEND_URL.split(',')[0].trim() || 'http://localhost:3000').replace(/\/+$/, '');
   const resetUrl = `${primaryFrontendOrigin}/reset-password?token=${rawResetToken}`;
 
   const deliveryResult = await sendPasswordResetEmail({

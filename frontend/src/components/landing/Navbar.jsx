@@ -14,6 +14,7 @@ import {
 import { LaPrimoraLogo } from '../common/KiaanLogo';
 import { useCart } from '../../context/CartContext';
 import { useAuth } from '../../context/AuthContext';
+import { useStore } from '../../context/StoreContext';
 import { productService } from '../../services/productService';
 import { formatCurrency } from '../../utils/formatters';
 
@@ -21,6 +22,7 @@ export const Navbar = () => {
   const navigate = useNavigate();
   const { cartCount, setIsCartOpen, wishlistCount, wishlistIds, toggleWishlist, setQuickViewProduct, addToCart } = useCart();
   const { isAuthenticated, user } = useAuth();
+  const { storeSettings, freeShippingThreshold } = useStore();
 
   const [scrolled, setScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -101,10 +103,20 @@ export const Navbar = () => {
     <>
       {/* Slim Couture Announcement Bar */}
       <div className="bg-[#78163B] text-[#FCF9F6] text-[10px] sm:text-[11px] tracking-[0.1em] sm:tracking-[0.18em] uppercase py-2 px-3 sm:px-4 text-center font-medium relative z-50 leading-snug">
-        <span>Complimentary Express Delivery Above ₹999 • Use Code </span>
-        <strong className="text-[#F2D2DD] font-semibold">FESTIVE20</strong>
-        <span className="hidden sm:inline"> for 20% Off Festive Couture</span>
+        {storeSettings?.announcementText ? (
+          <span>{storeSettings.announcementText}</span>
+        ) : (
+          <span>
+            Complimentary Express Delivery Above ₹{freeShippingThreshold ?? 999}
+          </span>
+        )}
       </div>
+
+      {storeSettings?.storeStatus === 'Maintenance' && storeSettings?.maintenanceMessage && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 text-[11px] py-1.5 px-4 text-center font-medium">
+          {storeSettings.maintenanceMessage}
+        </div>
+      )}
 
       {/* Main Sticky Header */}
       <header
@@ -136,9 +148,17 @@ export const Navbar = () => {
             </button>
           </div>
 
-          {/* Official La Primorà Logo */}
+          {/* Official Brand Logo */}
           <Link to="/" className="flex items-center min-w-0 shrink">
-            <LaPrimoraLogo size="md" />
+            {storeSettings?.logoUrl ? (
+              <img
+                src={storeSettings.logoUrl}
+                alt={storeSettings.websiteName || storeSettings.storeName || 'La Primorà'}
+                className="h-9 sm:h-11 w-auto object-contain"
+              />
+            ) : (
+              <LaPrimoraLogo size="md" />
+            )}
           </Link>
 
           {/* Desktop Editorial Navigation */}

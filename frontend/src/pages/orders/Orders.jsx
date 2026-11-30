@@ -33,6 +33,7 @@ export const Orders = () => {
   const [statusCounts, setStatusCounts] = useState({});
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('All');
+  const [paymentFilter, setPaymentFilter] = useState('All');
   const [search, setSearch] = useState('');
   const [showExportModal, setShowExportModal] = useState(false);
 
@@ -41,6 +42,7 @@ export const Orders = () => {
       setLoading(true);
       const res = await orderService.getOrders({
         status: activeTab !== 'All' ? activeTab : undefined,
+        paymentStatus: !isCustomer && paymentFilter !== 'All' ? paymentFilter : undefined,
         search: search || undefined,
         customerEmail: isCustomer ? user?.email : undefined,
         customerId: isCustomer ? (user?.id || user?._id) : undefined,
@@ -58,13 +60,13 @@ export const Orders = () => {
 
   useEffect(() => {
     fetchOrders();
-  }, [activeTab, search, user?.email, user?.id, user?._id, isCustomer]);
+  }, [activeTab, paymentFilter, search, user?.email, user?.id, user?._id, isCustomer]);
 
   useEffect(() => {
     const handleOrdersUpdated = () => fetchOrders();
     window.addEventListener('kiaan-orders-updated', handleOrdersUpdated);
     return () => window.removeEventListener('kiaan-orders-updated', handleOrdersUpdated);
-  }, [activeTab, search, user?.email, isCustomer]);
+  }, [activeTab, paymentFilter, search, user?.email, isCustomer]);
 
   const handleExportCSV = () => {
     const csvContent = 'data:text/csv;charset=utf-8,'
@@ -155,14 +157,29 @@ export const Orders = () => {
         })}
       </div>
 
-      {/* Search */}
-      <div className="flex items-center gap-3">
+      {/* Search & Payment Verification Filter */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
         <SearchBar
           value={search}
           onChange={setSearch}
           placeholder={isCustomer ? 'Search by Order ID (e.g. 82942) or piece name...' : 'Search by Order ID, client name, email, or tracking number...'}
           className="flex-1"
         />
+        {!isCustomer && (
+          <select
+            value={paymentFilter}
+            onChange={(e) => setPaymentFilter(e.target.value)}
+            aria-label="Filter by payment status"
+            className="px-3.5 py-2.5 rounded-xl bg-white border border-surface-border text-xs font-semibold text-slateText-main outline-none focus:border-brand-500 cursor-pointer"
+          >
+            <option value="All">All Payment Statuses</option>
+            <option value="Pending Verification">Pending Verification (UPI)</option>
+            <option value="Pending">Pending Payment</option>
+            <option value="Pending (COD)">Pending (COD)</option>
+            <option value="Paid">Paid</option>
+            <option value="Failed">Failed / Rejected</option>
+          </select>
+        )}
       </div>
 
       {/* Mobile Cards */}
@@ -247,12 +264,12 @@ export const Orders = () => {
                       </p>
                     )}
 
-                    <div className="flex items-baseline justify-between pt-1">
+                    <div className="flex items-baseline justify-between gap-2 pt-1">
                       <span className="text-sm font-bold text-slateText-main">
                         {formatCurrency(order.totalAmount)}
                       </span>
-                      <span className="text-[10px] font-medium text-slateText-muted">
-                        {order.paymentMethod || 'UPI Paid'}
+                      <span className="text-[10px] font-medium text-slateText-muted text-right">
+                        {order.paymentMethod} • {order.paymentStatus}
                       </span>
                     </div>
                   </div>
@@ -350,12 +367,13 @@ export const Orders = () => {
                   </td>
 
                   <td className="py-3.5 px-4">
-                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                      order.paymentStatus === 'Paid' ? 'bg-emeraldGreen-50 text-emeraldGreen-600' : 'bg-warm-50 text-warm-700'
-                    }`}>
-                      {order.paymentStatus}
-                    </span>
-                    <p className="text-[10px] text-slateText-muted mt-0.5">{order.paymentMethod}</p>
+                    <StatusBadge status={order.paymentStatus} size="sm" />
+                    <p className="text-[10px] text-slateText-muted mt-1">{order.paymentMethod}</p>
+                    {order.payments?.[0]?.submittedReference && (
+                      <p className="text-[10px] font-mono font-semibold text-brand-700 mt-0.5">
+                        UTR: {order.payments[0].submittedReference}
+                      </p>
+                    )}
                   </td>
 
                   <td className="py-3.5 px-4">

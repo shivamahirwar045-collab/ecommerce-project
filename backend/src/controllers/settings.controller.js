@@ -12,6 +12,11 @@ export const getStoreSettings = asyncHandler(async (_req, res) => {
   return ApiResponse.send(res, 200, 'Store settings retrieved', { settings });
 });
 
+export const getEmailStatus = asyncHandler(async (_req, res) => {
+  const emailConfigStatus = await settingsService.getAdminEmailStatus();
+  return ApiResponse.send(res, 200, 'Email configuration status retrieved', { emailConfigStatus });
+});
+
 export const updateStoreSettings = asyncHandler(async (req, res) => {
   const settings = await settingsService.updateStoreSettings(req.body, req.user);
   return ApiResponse.send(res, 200, 'Store settings updated successfully', { settings });

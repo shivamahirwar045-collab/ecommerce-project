@@ -22,14 +22,75 @@ export const StoreProvider = ({ children }) => {
 
   const [storeSettings, setStoreSettings] = useState({
     storeName: 'La Primorà',
+    websiteName: 'La Primorà',
     storeTagline: 'Style That Speaks Louder',
+    businessDescription: '',
+    storeUrl: 'https://laprimora.in',
+    officialEmail: 'laprimoraclothing@gmail.com',
+    supportEmail: 'laprimoraclothing@gmail.com',
+    supportPhone: '',
+    alternatePhone: '',
+    whatsappNumber: '',
+    supportHours: '',
+    supportInfo: '',
+    country: 'India',
+    state: '',
+    city: '',
+    postalCode: '',
+    address: '',
     storeStatus: 'Online',
     freeShippingThreshold: 999,
     defaultShippingCharge: 50,
     expressShippingCharge: 120,
     estimatedDeliveryDays: '2 - 4 Business Days',
     logoUrl: null,
+    faviconUrl: null,
+    announcementText: '',
+    maintenanceMessage: '',
+    footerDescription: '',
+    copyrightText: '',
+    socials: [],
+    usefulLinks: [],
   });
+
+  useEffect(() => {
+    const titleName = storeSettings.websiteName || storeSettings.storeName || 'La Primorà';
+    const tagline = storeSettings.storeTagline || 'Style That Speaks Louder';
+    if (typeof document !== 'undefined') {
+      document.title = tagline ? `${titleName} — ${tagline}` : titleName;
+
+      const descEl = document.getElementById('app-description');
+      if (descEl && (storeSettings.businessDescription || storeSettings.storeTagline)) {
+        descEl.setAttribute(
+          'content',
+          storeSettings.businessDescription || `${titleName} — ${tagline}`
+        );
+      }
+
+      const favEl = document.getElementById('app-favicon');
+      if (favEl) {
+        favEl.setAttribute('href', storeSettings.faviconUrl || storeSettings.logoUrl || '/images/la-primora-logo.jpg');
+      }
+
+      const canonicalEl = document.getElementById('app-canonical');
+      const ogUrlEl = document.getElementById('app-og-url');
+      const rawUrl = (storeSettings.storeUrl || 'https://laprimora.in').trim().replace(/\/+$/, '');
+      if (canonicalEl && /^https?:\/\//i.test(rawUrl)) {
+        canonicalEl.setAttribute('href', `${rawUrl}/`);
+      }
+      if (ogUrlEl && /^https?:\/\//i.test(rawUrl)) {
+        ogUrlEl.setAttribute('content', `${rawUrl}/`);
+      }
+    }
+  }, [
+    storeSettings.websiteName,
+    storeSettings.storeName,
+    storeSettings.storeTagline,
+    storeSettings.businessDescription,
+    storeSettings.faviconUrl,
+    storeSettings.logoUrl,
+    storeSettings.storeUrl,
+  ]);
 
   const [notifications, setNotifications] = useState([]);
   const [unreadMessages, setUnreadMessages] = useState(0);

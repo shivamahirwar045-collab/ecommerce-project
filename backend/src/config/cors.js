@@ -1,8 +1,26 @@
 import { env } from './env.js';
 
-const allowedOrigins = env.FRONTEND_URL.split(',')
-  .map((origin) => origin.trim())
-  .filter(Boolean);
+const normalizeOrigin = (value = '') => value.trim().replace(/\/+$/, '');
+
+const buildAllowedOrigins = () => {
+  const configured = `${env.FRONTEND_URL || ''},${env.CORS_ORIGINS || ''}`
+    .split(',')
+    .map(normalizeOrigin)
+    .filter(Boolean);
+
+  if (env.NODE_ENV === 'production') {
+    const siteOrigin = env.SITE_URL ? normalizeOrigin(env.SITE_URL) : '';
+    const defaults = siteOrigin ? [siteOrigin] : [];
+    if (siteOrigin === 'https://laprimora.in') {
+      defaults.push('https://www.laprimora.in');
+    }
+    return Array.from(new Set([...configured.filter((o) => !o.includes('localhost')), ...defaults]));
+  }
+
+  return Array.from(new Set(configured));
+};
+
+const allowedOrigins = buildAllowedOrigins();
 
 /**
  * CORS configuration restricting access to configured frontend origins
@@ -15,7 +33,7 @@ export const corsOptions = {
       return callback(null, true);
     }
 
-    if (allowedOrigins.includes(origin)) {
+    if (allowedOrigins.includes(normalizeOrigin(origin))) {
       return callback(null, true);
     }
 

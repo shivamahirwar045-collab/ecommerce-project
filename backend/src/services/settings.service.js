@@ -1,6 +1,65 @@
 import { prisma } from '../config/database.js';
 import { ApiError } from '../utils/ApiError.js';
 import { recordAuditLog } from './audit.service.js';
+import { getEmailConfigStatus } from './email.service.js';
+
+const DEFAULT_USEFUL_LINKS = [
+  { id: 'lnk-shop', label: 'Shop All', url: '/products', enabled: true },
+  { id: 'lnk-orders', label: 'My Account & Orders', url: '/customer', enabled: true },
+  { id: 'lnk-returns', label: 'Returns & Exchanges', url: '/returns', enabled: true },
+  { id: 'lnk-faq', label: 'Care & FAQ', url: '#faq', enabled: true },
+];
+
+const DEFAULT_EMAIL_PREFS = {
+  welcomeEmail: true,
+  orderConfirmation: true,
+  paymentConfirmation: true,
+  orderCancellation: true,
+  returnRefund: true,
+};
+
+const normalizeSocialsList = (raw) => {
+  if (Array.isArray(raw)) {
+    return raw
+      .filter((item) => item && item.platform && item.url)
+      .map((item, idx) => ({
+        id: item.id || `soc-${idx + 1}`,
+        platform: String(item.platform).trim(),
+        label: item.label ? String(item.label).trim() : String(item.platform).trim(),
+        url: String(item.url).trim(),
+        enabled: item.enabled !== undefined ? Boolean(item.enabled) : true,
+      }));
+  }
+  if (raw && typeof raw === 'object') {
+    return Object.entries(raw)
+      .filter(([, url]) => String(url || '').trim().length > 0)
+      .map(([platform, url], idx) => ({
+        id: `soc-${platform}-${idx}`,
+        platform,
+        label: platform.charAt(0).toUpperCase() + platform.slice(1),
+        url: String(url).trim(),
+        enabled: true,
+      }));
+  }
+  return [];
+};
+
+const normalizeUsefulLinks = (raw) => {
+  if (!Array.isArray(raw)) return DEFAULT_USEFUL_LINKS;
+  return raw
+    .filter((l) => l && l.label && l.url)
+    .map((l, idx) => ({
+      id: l.id || `lnk-${idx + 1}`,
+      label: String(l.label).trim(),
+      url: String(l.url).trim(),
+      enabled: l.enabled !== undefined ? Boolean(l.enabled) : true,
+    }));
+};
+
+const normalizeEmailPreferences = (raw) => ({
+  ...DEFAULT_EMAIL_PREFS,
+  ...(raw && typeof raw === 'object' ? raw : {}),
+});
 
 const getOrCreateStoreSettings = async () => {
   let row = await prisma.storeSettings.findFirst();
@@ -8,17 +67,20 @@ const getOrCreateStoreSettings = async () => {
     row = await prisma.storeSettings.create({
       data: {
         storeName: 'La Primorà',
+        websiteName: 'La Primorà',
         storeTagline: 'Style That Speaks Louder',
-        storeUrl: 'https://laprimora.com',
-        supportEmail: 'concierge@laprimora.com',
-        supportPhone: '+91 98765 43210',
-        supportHours: 'Mon - Sat: 10:00 AM - 8:00 PM IST',
-        address: 'Kala Ghoda Atelier, Fort, Mumbai 400001',
+        storeUrl: 'https://laprimora.in',
+        officialEmail: 'laprimoraclothing@gmail.com',
+        supportEmail: 'laprimoraclothing@gmail.com',
+        country: 'India',
         currency: 'INR',
         timezone: 'Asia/Kolkata',
         returnWindow: '7 Days Instant Exchange',
         freeShippingThreshold: 999.0,
         storeStatus: 'Online',
+        socials: [],
+        usefulLinks: DEFAULT_USEFUL_LINKS,
+        emailPreferences: DEFAULT_EMAIL_PREFS,
       },
     });
   }
@@ -31,7 +93,7 @@ const getOrCreatePaymentSettings = async () => {
     row = await prisma.paymentSettings.create({
       data: {
         upiEnabled: true,
-        upiVpa: 'laprimora@okhdfcbank',
+        upiVpa: 'primeservices@idbi',
         razorpayEnabled: true,
         razorpayTestMode: true,
         stripeEnabled: false,
@@ -67,15 +129,29 @@ export const getPublicSettings = async () => {
     getOrCreateShippingSettings(),
   ]);
 
+  const allSocials = normalizeSocialsList(store.socials);
+  const allLinks = normalizeUsefulLinks(store.usefulLinks);
+
   return {
     storeName: store.storeName,
+    websiteName: store.websiteName || store.storeName,
     storeTagline: store.storeTagline,
-    storeUrl: store.storeUrl,
-    logoUrl: store.logoUrl,
-    supportEmail: store.supportEmail,
-    supportPhone: store.supportPhone,
-    supportHours: store.supportHours,
-    address: store.address,
+    businessDescription: store.businessDescription || null,
+    storeUrl: store.storeUrl || 'https://laprimora.in',
+    logoUrl: store.logoUrl || null,
+    faviconUrl: store.faviconUrl || null,
+    officialEmail: store.officialEmail || 'laprimoraclothing@gmail.com',
+    supportEmail: store.supportEmail || store.officialEmail || 'laprimoraclothing@gmail.com',
+    supportPhone: store.supportPhone || null,
+    alternatePhone: store.alternatePhone || null,
+    whatsappNumber: store.whatsappNumber || null,
+    supportHours: store.supportHours || null,
+    supportInfo: store.supportInfo || null,
+    country: store.country || 'India',
+    state: store.state || null,
+    city: store.city || null,
+    postalCode: store.postalCode || null,
+    address: store.address || null,
     currency: store.currency,
     timezone: store.timezone,
     returnWindow: store.returnWindow,
@@ -84,11 +160,21 @@ export const getPublicSettings = async () => {
     expressShippingRate: Number(shipping.expressRate),
     estimatedDeliveryDays: shipping.estimatedDays,
     storeStatus: store.storeStatus,
-    socials: store.socials || {},
+    announcementText: store.announcementText || null,
+    maintenanceMessage: store.maintenanceMessage || null,
+    footerDescription: store.footerDescription || null,
+    copyrightText: store.copyrightText || null,
+    usefulLinks: allLinks.filter((l) => l.enabled !== false),
+    socials: allSocials.filter((s) => s.enabled !== false),
     paymentMethods: {
       upiEnabled: payment.upiEnabled,
+      upiVpa: payment.upiVpa || 'primeservices@idbi',
+      upiBankName: 'IDBI Bank',
+      upiMerchantName: 'PRIME SERVICES',
+      upiQrImage: '/images/upi-idbi-qr.png',
       razorpayEnabled: payment.razorpayEnabled,
       razorpayKeyId: payment.razorpayKeyId || null,
+      razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
       codEnabled: payment.codEnabled,
       codMaxOrder: Number(payment.codMaxOrder),
       codMinOrder: Number(payment.codMinOrder),
@@ -97,13 +183,25 @@ export const getPublicSettings = async () => {
   };
 };
 
+const formatAdminStoreSettings = (s) => ({
+  ...s,
+  websiteName: s.websiteName || s.storeName,
+  storeUrl: s.storeUrl || 'https://laprimora.in',
+  officialEmail: s.officialEmail || 'laprimoraclothing@gmail.com',
+  country: s.country || 'India',
+  freeShippingThreshold: Number(s.freeShippingThreshold),
+  socials: normalizeSocialsList(s.socials),
+  usefulLinks: normalizeUsefulLinks(s.usefulLinks),
+  emailPreferences: normalizeEmailPreferences(s.emailPreferences),
+  emailConfigStatus: getEmailConfigStatus(),
+});
+
 export const getStoreSettings = async () => {
   const s = await getOrCreateStoreSettings();
-  return {
-    ...s,
-    freeShippingThreshold: Number(s.freeShippingThreshold),
-  };
+  return formatAdminStoreSettings(s);
 };
+
+export const getAdminEmailStatus = async () => getEmailConfigStatus();
 
 export const updateStoreSettings = async (input, actorUser) => {
   const existing = await getOrCreateStoreSettings();
@@ -115,17 +213,49 @@ export const updateStoreSettings = async (input, actorUser) => {
       { code: 'INVALID_LOGO_URL' }
     );
   }
+  if (input.faviconUrl && String(input.faviconUrl).startsWith('data:')) {
+    throw new ApiError(
+      422,
+      'Favicon must be an uploaded URL or /uploads path (not Base64)',
+      { code: 'INVALID_FAVICON_URL' }
+    );
+  }
+
+  const nextSocials =
+    input.socials !== undefined ? normalizeSocialsList(input.socials) : undefined;
+  const nextUsefulLinks =
+    input.usefulLinks !== undefined ? normalizeUsefulLinks(input.usefulLinks) : undefined;
+  const nextEmailPrefs =
+    input.emailPreferences !== undefined
+      ? normalizeEmailPreferences({
+          ...normalizeEmailPreferences(existing.emailPreferences),
+          ...input.emailPreferences,
+        })
+      : undefined;
 
   const updated = await prisma.storeSettings.update({
     where: { id: existing.id },
     data: {
       ...(input.storeName !== undefined ? { storeName: input.storeName } : {}),
+      ...(input.websiteName !== undefined ? { websiteName: input.websiteName } : {}),
       ...(input.storeTagline !== undefined ? { storeTagline: input.storeTagline } : {}),
+      ...(input.businessDescription !== undefined
+        ? { businessDescription: input.businessDescription }
+        : {}),
       ...(input.storeUrl !== undefined ? { storeUrl: input.storeUrl } : {}),
       ...(input.logoUrl !== undefined ? { logoUrl: input.logoUrl } : {}),
+      ...(input.faviconUrl !== undefined ? { faviconUrl: input.faviconUrl } : {}),
+      ...(input.officialEmail !== undefined ? { officialEmail: input.officialEmail } : {}),
       ...(input.supportEmail !== undefined ? { supportEmail: input.supportEmail } : {}),
       ...(input.supportPhone !== undefined ? { supportPhone: input.supportPhone } : {}),
+      ...(input.alternatePhone !== undefined ? { alternatePhone: input.alternatePhone } : {}),
+      ...(input.whatsappNumber !== undefined ? { whatsappNumber: input.whatsappNumber } : {}),
       ...(input.supportHours !== undefined ? { supportHours: input.supportHours } : {}),
+      ...(input.supportInfo !== undefined ? { supportInfo: input.supportInfo } : {}),
+      ...(input.country !== undefined ? { country: input.country } : {}),
+      ...(input.state !== undefined ? { state: input.state } : {}),
+      ...(input.city !== undefined ? { city: input.city } : {}),
+      ...(input.postalCode !== undefined ? { postalCode: input.postalCode } : {}),
       ...(input.address !== undefined ? { address: input.address } : {}),
       ...(input.currency !== undefined ? { currency: input.currency } : {}),
       ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
@@ -139,7 +269,17 @@ export const updateStoreSettings = async (input, actorUser) => {
       ...(input.maintenanceMode !== undefined
         ? { storeStatus: input.maintenanceMode ? 'Maintenance' : 'Online' }
         : {}),
-      ...(input.socials !== undefined ? { socials: input.socials } : {}),
+      ...(input.announcementText !== undefined ? { announcementText: input.announcementText } : {}),
+      ...(input.maintenanceMessage !== undefined
+        ? { maintenanceMessage: input.maintenanceMessage }
+        : {}),
+      ...(input.footerDescription !== undefined
+        ? { footerDescription: input.footerDescription }
+        : {}),
+      ...(input.copyrightText !== undefined ? { copyrightText: input.copyrightText } : {}),
+      ...(nextUsefulLinks !== undefined ? { usefulLinks: nextUsefulLinks } : {}),
+      ...(nextSocials !== undefined ? { socials: nextSocials } : {}),
+      ...(nextEmailPrefs !== undefined ? { emailPreferences: nextEmailPrefs } : {}),
     },
   });
 
@@ -151,10 +291,7 @@ export const updateStoreSettings = async (input, actorUser) => {
     summary: `Updated store settings for "${updated.storeName}"`,
   });
 
-  return {
-    ...updated,
-    freeShippingThreshold: Number(updated.freeShippingThreshold),
-  };
+  return formatAdminStoreSettings(updated);
 };
 
 const formatPaymentSettings = (p) => {

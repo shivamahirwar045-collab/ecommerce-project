@@ -8,6 +8,9 @@ import {
   createRefundSchema,
   razorpayOrderSchema,
   razorpayVerifySchema,
+  rejectUpiPaymentSchema,
+  submitUpiReferenceSchema,
+  verifyUpiPaymentSchema,
 } from '../validators/commerce.validator.js';
 
 const router = Router();
@@ -15,6 +18,26 @@ const router = Router();
 router.post('/razorpay/order', requireAuth, validate(razorpayOrderSchema), paymentController.createRazorpayOrder);
 router.post('/razorpay/verify', requireAuth, validate(razorpayVerifySchema), paymentController.verifyRazorpayPayment);
 router.post('/razorpay/webhook', paymentController.handleRazorpayWebhook);
+router.post(
+  '/:orderId/upi/submit-reference',
+  requireAuth,
+  validate(submitUpiReferenceSchema),
+  paymentController.submitUpiReference
+);
+router.post(
+  '/:orderId/upi/verify',
+  requireAuth,
+  requireRole(ROLES.ADMIN),
+  validate(verifyUpiPaymentSchema),
+  paymentController.verifyUpiPayment
+);
+router.post(
+  '/:orderId/upi/reject',
+  requireAuth,
+  requireRole(ROLES.ADMIN),
+  validate(rejectUpiPaymentSchema),
+  paymentController.rejectUpiPayment
+);
 router.post(
   '/:orderId/refund',
   requireAuth,

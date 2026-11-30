@@ -3,23 +3,26 @@ import { ApiError } from '../utils/ApiError.js';
 import { slugify } from '../utils/formatters.js';
 import { recordAuditLog } from './audit.service.js';
 
-const formatCategory = (cat) => ({
-  id: cat.id,
-  _id: cat.id,
-  name: cat.name,
-  slug: cat.slug,
-  image: cat.imageUrl || null,
-  imageUrl: cat.imageUrl || null,
-  description: cat.description || '',
-  parentId: cat.parentId || null,
-  parent: cat.parent ? { id: cat.parent.id, name: cat.parent.name, slug: cat.parent.slug } : null,
-  isActive: cat.isActive,
-  sortOrder: cat.sortOrder,
-  itemCount: cat._count?.products ?? 0,
-  productsCount: cat._count?.products ?? 0,
-  createdAt: cat.createdAt,
-  updatedAt: cat.updatedAt,
-});
+const formatCategory = (cat) => {
+  const fallbackImage = cat.products?.[0]?.images?.[0]?.url || null;
+  return {
+    id: cat.id,
+    _id: cat.id,
+    name: cat.name,
+    slug: cat.slug,
+    image: cat.imageUrl || fallbackImage,
+    imageUrl: cat.imageUrl || null,
+    description: cat.description || '',
+    parentId: cat.parentId || null,
+    parent: cat.parent ? { id: cat.parent.id, name: cat.parent.name, slug: cat.parent.slug } : null,
+    isActive: cat.isActive,
+    sortOrder: cat.sortOrder,
+    itemCount: cat._count?.products ?? 0,
+    productsCount: cat._count?.products ?? 0,
+    createdAt: cat.createdAt,
+    updatedAt: cat.updatedAt,
+  };
+};
 
 export const listCategories = async (query = {}) => {
   const where = {};
@@ -32,6 +35,18 @@ export const listCategories = async (query = {}) => {
     include: {
       parent: { select: { id: true, name: true, slug: true } },
       _count: { select: { products: true } },
+      products: {
+        where: { status: 'Published' },
+        orderBy: [{ featured: 'desc' }, { createdAt: 'desc' }],
+        take: 1,
+        select: {
+          images: {
+            orderBy: { sortOrder: 'asc' },
+            take: 1,
+            select: { url: true },
+          },
+        },
+      },
     },
     orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
   });

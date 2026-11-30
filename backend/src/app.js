@@ -14,6 +14,10 @@ import apiRoutes from './routes/index.js';
 const app = express();
 
 app.disable('x-powered-by');
+if (env.NODE_ENV === 'production') {
+  // Trust first HTTPS reverse proxy (Nginx / Cloudflare / Caddy / platform LB)
+  app.set('trust proxy', 1);
+}
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },

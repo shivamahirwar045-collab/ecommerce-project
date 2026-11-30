@@ -6,6 +6,7 @@ import { roundCurrency } from '../utils/formatters.js';
 import { buildPaginationMeta, parsePagination } from '../utils/pagination.js';
 import { recordAuditLog } from './audit.service.js';
 import { applyStockAdjustment } from './inventory.service.js';
+import { sendReturnUpdateEmail } from './email.service.js';
 import { createNotification } from './notification.service.js';
 
 const generateRefundReference = () =>
@@ -400,8 +401,16 @@ export const updateReturnStatus = async (id, input, actorUser) => {
       tx
     );
 
-    return res;
+    return tx.returnRequest.findUnique({ where: { id }, include: RETURN_INCLUDE });
   });
 
-  return formatReturn(updated);
+  const formattedRet = formatReturn(updated);
+  const createdRefund = formattedRet.refunds?.[0] || null;
+  await sendReturnUpdateEmail({
+    returnRequest: formattedRet,
+    refund: createdRefund,
+    eventType: nextStatus,
+  }).catch(() => {});
+
+  return formattedRet;
 };

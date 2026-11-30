@@ -13,13 +13,20 @@ import {
 } from 'lucide-react';
 
 import { useAuth } from '../../context/AuthContext';
+import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
 import { settingsService } from '../../services/settingsService';
 
 export const CustomerSupportModal = ({ isOpen, onClose }) => {
   const messagesEndRef = useRef(null);
   const { user } = useAuth();
+  const { storeSettings } = useStore();
   const toast = useToast();
+
+  const supportEmail = storeSettings?.supportEmail || storeSettings?.officialEmail || 'laprimoraclothing@gmail.com';
+  const supportPhone = storeSettings?.supportPhone;
+  const supportHours = storeSettings?.supportHours;
+  const supportInfo = storeSettings?.supportInfo;
 
   const [activeTab, setActiveTab] = useState('chat');
   const [inputText, setInputText] = useState('');
@@ -83,7 +90,7 @@ export const CustomerSupportModal = ({ isOpen, onClose }) => {
     setIsTyping(true);
     const res = await settingsService.submitSupportMessage({
       name: user?.name || 'Boutique Guest',
-      email: user?.email || 'concierge-visitor@laprimora.com',
+      email: user?.email || undefined,
       subject: text.slice(0, 80),
       message: text,
       priority: 'Medium',
@@ -129,7 +136,8 @@ export const CustomerSupportModal = ({ isOpen, onClose }) => {
                 </span>
               </div>
               <p className="text-[11px] text-slateText-muted flex items-center gap-1">
-                <Clock className="w-3 h-3 text-brand-500" /> Avg. reply under 1 min • #SUP-8921
+                <Clock className="w-3 h-3 text-brand-500" />
+                <span>{supportHours || 'Support Ticket Portal'}</span>
               </p>
             </div>
           </div>
@@ -257,14 +265,20 @@ export const CustomerSupportModal = ({ isOpen, onClose }) => {
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
             <div className="p-4 rounded-xl bg-white border border-surface-border space-y-2">
               <h4 className="text-xs font-bold text-slateText-main flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-brand-500" /> Atelier Client Line
+                <Sparkles className="w-4 h-4 text-brand-500" /> Customer Support Details
               </h4>
               <p className="text-xs text-slateText-muted">
-                Our boutique stylists are available Monday – Saturday, 10 AM – 8 PM IST.
+                {supportInfo ||
+                  (supportHours
+                    ? `Available: ${supportHours}`
+                    : 'Submit a message via Live Concierge and our team will follow up via email.')}
               </p>
-              <div className="flex items-center gap-2 font-semibold text-xs text-brand-600 pt-1">
+              <div className="flex flex-wrap items-center gap-2 font-semibold text-xs text-brand-600 pt-1">
                 <PhoneCall className="w-3.5 h-3.5" />
-                <span>+91 98765 43210 • concierge@laprimora.com</span>
+                <span>
+                  {supportPhone ? `${supportPhone} • ` : ''}
+                  {supportEmail}
+                </span>
               </div>
             </div>
 

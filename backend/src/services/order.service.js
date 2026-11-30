@@ -9,6 +9,7 @@ import { calculateCouponDiscount } from './cart.service.js';
 import { recalculateCustomerMetrics } from './customer.service.js';
 import { applyStockAdjustment } from './inventory.service.js';
 import { createNotification } from './notification.service.js';
+import { sendOrderCancellationEmail, sendOrderConfirmationEmail } from './email.service.js';
 import { applyWalletMutation } from './wallet.service.js';
 
 const generateRefundReference = () =>
@@ -28,7 +29,13 @@ const ORDER_INCLUDE = {
   items: true,
   timelines: { orderBy: { createdAt: 'asc' } },
   shipments: { orderBy: { createdAt: 'desc' } },
-  payments: { orderBy: { createdAt: 'desc' } },
+  payments: {
+    include: {
+      submittedBy: { select: { id: true, name: true, email: true } },
+      verifiedBy: { select: { id: true, name: true, email: true } },
+    },
+    orderBy: { createdAt: 'desc' },
+  },
   returns: { orderBy: { requestedAt: 'desc' } },
   refunds: { orderBy: { createdAt: 'desc' } },
   customerProfile: {
@@ -122,7 +129,7 @@ const mapGatewayFromMethod = (methodStr = '') => {
   const lower = String(methodStr).toLowerCase();
   if (lower.includes('cod') || lower.includes('cash')) return 'cod';
   if (lower.includes('stripe')) return 'stripe';
-  if (lower.includes('upi')) return 'razorpay';
+  if (lower.includes('upi')) return 'upi_direct';
   return 'razorpay';
 };
 
@@ -239,10 +246,16 @@ export const createOrder = async (user, input, idempotencyKeyHeader = null) => {
 
   const gateway = mapGatewayFromMethod(input.paymentMethod);
   const isCod = gateway === 'cod';
+  const isUpiDirect = gateway === 'upi_direct';
 
   if (isCod && paymentSettings && !paymentSettings.codEnabled) {
     throw new ApiError(400, 'Cash on Delivery is currently disabled', {
       code: 'COD_DISABLED',
+    });
+  }
+  if (isUpiDirect && paymentSettings && !paymentSettings.upiEnabled) {
+    throw new ApiError(400, 'UPI payment is currently disabled', {
+      code: 'UPI_DISABLED',
     });
   }
 
@@ -450,6 +463,8 @@ export const createOrder = async (user, input, idempotencyKeyHeader = null) => {
             { statusLabel: 'Order Placed', completed: true },
             ...(isCod
               ? [{ statusLabel: 'Order Confirmed (COD)', completed: true }]
+              : isUpiDirect
+              ? [{ statusLabel: 'Awaiting UPI Payment', completed: false }]
               : [{ statusLabel: 'Awaiting Payment Verification', completed: false }]),
           ],
         },
@@ -579,7 +594,9 @@ export const createOrder = async (user, input, idempotencyKeyHeader = null) => {
     return createdOrder;
   });
 
-  return formatOrder(orderRecord);
+  const formattedOrder = formatOrder(orderRecord);
+  await sendOrderConfirmationEmail({ order: formattedOrder }).catch(() => {});
+  return formattedOrder;
 };
 
 export const getMyOrders = async (userId, query = {}) => {
@@ -614,8 +631,13 @@ export const listAllOrders = async (query = {}) => {
   if (query.status && query.status !== 'All') {
     where.orderStatus = query.status;
   }
-  if (query.paymentStatus) {
-    where.paymentStatus = query.paymentStatus;
+  if (query.paymentStatus && query.paymentStatus !== 'All') {
+    const paymentStatusMap = {
+      'Pending Verification': 'Pending_Verification',
+      'Pending (COD)': 'Pending_COD',
+      'Refund Processed': 'Refund_Processed',
+    };
+    where.paymentStatus = paymentStatusMap[query.paymentStatus] || query.paymentStatus;
   }
   if (query.customerId) {
     where.customerProfileId = query.customerId;
@@ -694,7 +716,7 @@ export const getOrderById = async (idOrNumber, user) => {
 export const updateOrderStatus = async (id, input, actorUser) => {
   const existing = await prisma.order.findUnique({
     where: { id },
-    include: { items: true },
+    include: { items: true, payments: true },
   });
 
   if (!existing) {
@@ -710,6 +732,34 @@ export const updateOrderStatus = async (id, input, actorUser) => {
       400,
       'Process returns through the Returns & Exchanges workflow so inventory and refunds are tracked accurately',
       { code: 'USE_RETURNS_WORKFLOW' }
+    );
+  }
+
+  const isUpiOrder =
+    existing.payments?.some((p) => p.gateway === 'upi_direct') ||
+    String(existing.paymentMethod || '').toLowerCase().includes('upi');
+
+  if (input.paymentStatus === 'Paid' && isUpiOrder) {
+    const hasCapturedUpi = existing.payments?.some((p) => p.status === 'Captured');
+    if (!hasCapturedUpi) {
+      throw new ApiError(
+        400,
+        'Use manual UPI verification to mark UPI orders as Paid after checking bank settlement',
+        { code: 'USE_UPI_VERIFICATION' }
+      );
+    }
+  }
+
+  if (
+    isUpiOrder &&
+    existing.paymentStatus !== 'Paid' &&
+    nextStatus &&
+    ['Shipped', 'Delivered'].includes(nextStatus)
+  ) {
+    throw new ApiError(
+      400,
+      'Verify UPI payment before marking this order as Shipped or Delivered',
+      { code: 'PAYMENT_NOT_VERIFIED' }
     );
   }
 
@@ -890,6 +940,19 @@ export const cancelOrder = async (id, reason, actorUser) => {
       }
     }
 
+    // Close pending payment claims on cancellation so submitted references are released
+    await tx.payment.updateMany({
+      where: {
+        orderId: id,
+        status: { in: ['Created', 'Authorized'] },
+      },
+      data: {
+        status: 'Failed',
+        gatewayPaymentId: null,
+        verificationNote: 'Order cancelled before payment settlement',
+      },
+    });
+
     // Initiate refund record if already Paid
     if (order.paymentStatus === 'Paid') {
       const capturedPayment = order.payments.find((p) => p.status === 'Captured') || order.payments[0];
@@ -1028,22 +1091,27 @@ export const cancelOrder = async (id, reason, actorUser) => {
     return tx.order.findUnique({ where: { id }, include: ORDER_INCLUDE });
   });
 
-  return formatOrder(cancelled);
+  const formattedCancelled = formatOrder(cancelled);
+  await sendOrderCancellationEmail({ order: formattedCancelled, reason }).catch(() => {});
+  return formattedCancelled;
 };
 
 export const getOrderInvoice = async (id, user) => {
   const order = await getOrderById(id, user);
   const store = await prisma.storeSettings.findFirst();
+  const fallbackRegion = [store?.city, store?.state, store?.country || 'India']
+    .filter(Boolean)
+    .join(', ');
 
   return {
     invoiceNumber: `INV-${order.orderNumber}`,
     issuedAt: order.createdAt,
     seller: {
       storeName: store?.storeName || 'La Primorà',
-      address: store?.address || 'Kala Ghoda Atelier, Fort, Mumbai 400001',
+      address: store?.address || fallbackRegion,
       gstin: store?.gstin || null,
       pan: store?.pan || null,
-      supportEmail: store?.supportEmail || null,
+      supportEmail: store?.supportEmail || store?.officialEmail || 'laprimoraclothing@gmail.com',
     },
     buyer: order.customer,
     shippingAddress: order.shippingAddress,

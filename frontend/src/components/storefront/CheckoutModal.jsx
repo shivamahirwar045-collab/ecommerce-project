@@ -21,6 +21,7 @@ import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../context/AuthContext';
 import { orderService } from '../../services/orderService';
 import { customerService } from '../../services/customerService';
+import { UpiPaymentPanel } from './UpiPaymentPanel';
 
 const loadRazorpayCheckoutScript = () =>
   new Promise((resolve) => {
@@ -103,6 +104,8 @@ export const CheckoutModal = () => {
   });
 
   const paymentConfig = storeSettings?.paymentMethods || {};
+  const upiEnabled = paymentConfig.upiEnabled !== false;
+  const upiVpa = paymentConfig.upiVpa || 'primeservices@idbi';
   const codEnabled = paymentConfig.codEnabled !== false;
   const codExtraFee = paymentMethod === 'cod' ? Number(paymentConfig.codExtraFee || 0) : 0;
   const payableTotal = Math.max(0, Math.round((Number(finalTotal || 0) + codExtraFee) * 100) / 100);
@@ -112,6 +115,7 @@ export const CheckoutModal = () => {
     if (!isCheckoutOpen) return;
 
     setStep(1);
+    setPaymentMethod('upi');
     setPlacedOrder(null);
     setCheckoutOutcome('confirmed');
     setPlacedOrderPaymentNote('');
@@ -278,7 +282,7 @@ export const CheckoutModal = () => {
       setPlacing(true);
       const paymentLabel =
         paymentMethod === 'upi'
-          ? 'UPI (Instant)'
+          ? 'UPI (IDBI QR)'
           : paymentMethod === 'card'
           ? 'Credit / Debit Card'
           : 'Cash on Delivery';
@@ -321,6 +325,13 @@ export const CheckoutModal = () => {
         setPlacedOrderPaymentNote('Cash on Delivery selected. Pay via Cash or UPI when courier arrives.');
         setStep(3);
         toast.success(`Order #${orderRecord.orderNumber} confirmed.`);
+      } else if (paymentMethod === 'upi') {
+        setCheckoutOutcome('upi_pending');
+        setPlacedOrderPaymentNote(
+          `Scan the IDBI Bank QR code or pay to ${upiVpa}, then submit your UPI UTR reference for verification.`
+        );
+        setStep(3);
+        toast.info(`Order #${orderRecord.orderNumber} created. Complete UPI transfer below.`);
       } else {
         await initiateOnlinePayment(orderRecord);
       }
@@ -371,6 +382,10 @@ export const CheckoutModal = () => {
                 {step === 3
                   ? checkoutOutcome === 'confirmed'
                     ? 'Order Confirmed'
+                    : checkoutOutcome === 'upi_verification_submitted'
+                    ? 'UPI Reference Submitted — Pending Verification'
+                    : checkoutOutcome === 'upi_pending'
+                    ? 'Complete UPI Payment'
                     : 'Order Saved — Payment Pending'
                   : 'La Primorà Secure Checkout'}
               </h3>
@@ -539,77 +554,33 @@ export const CheckoutModal = () => {
               </div>
 
               <div className="space-y-3">
-                <label
-                  onClick={() => setPaymentMethod('upi')}
-                  className={`p-4 rounded-xl border-2 flex items-center justify-between cursor-pointer transition-all ${
-                    paymentMethod === 'upi'
-                      ? 'border-brand-500 bg-brand-50/40'
-                      : 'border-surface-border hover:border-brand-200 bg-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emeraldGreen-50 text-emeraldGreen-600 flex items-center justify-center">
-                      <Smartphone className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h5 className="text-xs font-bold text-slateText-main flex items-center gap-2">
-                        Instant UPI (Google Pay, PhonePe, Paytm)
-                        <span className="px-2 py-0.5 rounded bg-emeraldGreen-50 text-emeraldGreen-700 text-[9px] font-bold uppercase">
-                          Preferred
-                        </span>
-                      </h5>
-                      <p className="text-[11px] text-slateText-muted">Zero fees &amp; instant confirmation</p>
-                    </div>
-                  </div>
-                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${paymentMethod === 'upi' ? 'border-brand-500 bg-brand-500' : 'border-surface-border'}`}>
-                    {paymentMethod === 'upi' && <div className="w-2 h-2 rounded-full bg-white" />}
-                  </div>
-                </label>
-
-                <label
-                  onClick={() => setPaymentMethod('card')}
-                  className={`p-4 rounded-xl border-2 flex items-center justify-between cursor-pointer transition-all ${
-                    paymentMethod === 'card'
-                      ? 'border-brand-500 bg-brand-50/40'
-                      : 'border-surface-border hover:border-brand-200 bg-white'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center">
-                      <CreditCard className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h5 className="text-xs font-bold text-slateText-main">Credit / Debit Card (Visa, Mastercard, RuPay)</h5>
-                      <p className="text-[11px] text-slateText-muted">Encrypted 256-bit secure gateway</p>
-                    </div>
-                  </div>
-                  <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${paymentMethod === 'card' ? 'border-brand-500 bg-brand-500' : 'border-surface-border'}`}>
-                    {paymentMethod === 'card' && <div className="w-2 h-2 rounded-full bg-white" />}
-                  </div>
-                </label>
-
-                {codEnabled && (
+                {upiEnabled && (
                   <label
-                    onClick={() => setPaymentMethod('cod')}
+                    onClick={() => setPaymentMethod('upi')}
                     className={`p-4 rounded-xl border-2 flex items-center justify-between cursor-pointer transition-all ${
-                      paymentMethod === 'cod'
+                      paymentMethod === 'upi'
                         ? 'border-brand-500 bg-brand-50/40'
                         : 'border-surface-border hover:border-brand-200 bg-white'
                     }`}
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-warm-50 text-warm-700 flex items-center justify-center">
-                        <Banknote className="w-5 h-5" />
+                      <div className="w-10 h-10 rounded-xl bg-emeraldGreen-50 text-emeraldGreen-600 flex items-center justify-center">
+                        <Smartphone className="w-5 h-5" />
                       </div>
                       <div>
-                        <h5 className="text-xs font-bold text-slateText-main">Cash on Delivery</h5>
+                        <h5 className="text-xs font-bold text-slateText-main flex items-center gap-2">
+                          UPI QR &amp; Apps (IDBI Bank — {upiVpa})
+                          <span className="px-2 py-0.5 rounded bg-emeraldGreen-50 text-emeraldGreen-700 text-[9px] font-bold uppercase">
+                            Zero Fee
+                          </span>
+                        </h5>
                         <p className="text-[11px] text-slateText-muted">
-                          Pay via Cash or UPI upon courier arrival{Number(paymentConfig.codExtraFee || 0) > 0 ? ` (+₹${paymentConfig.codExtraFee} COD fee)` : ''}
+                          BHIM, Google Pay, PhonePe, Paytm • Scan QR or pay to VPA
                         </p>
                       </div>
                     </div>
-                    <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${paymentMethod === 'cod' ? 'border-brand-500 bg-brand-500' : 'border-surface-border'}`}>
-                      {paymentMethod === 'cod' && <div className="w-2 h-2 rounded-full bg-white" />}
+                    <div className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${paymentMethod === 'upi' ? 'border-brand-500 bg-brand-500' : 'border-surface-border'}`}>
+                      {paymentMethod === 'upi' && <div className="w-2 h-2 rounded-full bg-white" />}
                     </div>
                   </label>
                 )}
@@ -640,6 +611,8 @@ export const CheckoutModal = () => {
                         ? 'Processing...'
                         : paymentMethod === 'cod'
                         ? `Place COD Order (₹${payableTotal})`
+                        : paymentMethod === 'upi'
+                        ? `Continue to UPI QR (₹${payableTotal})`
                         : `Proceed to Pay (₹${payableTotal})`}
                     </span>
                   </button>
@@ -649,73 +622,121 @@ export const CheckoutModal = () => {
           )}
 
           {step === 3 && (
-            <div className="text-center py-6 space-y-6 animate-fade-in">
-              <div
-                className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto ring-8 ${
-                  checkoutOutcome === 'confirmed'
-                    ? 'bg-emeraldGreen-50 text-emeraldGreen-600 ring-emeraldGreen-50/60'
-                    : 'bg-amber-50 text-amber-600 ring-amber-50/60'
-                }`}
-              >
-                {checkoutOutcome === 'confirmed' ? (
-                  <CheckCircle2 className="w-10 h-10" />
-                ) : (
-                  <AlertCircle className="w-10 h-10" />
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider border ${
-                    checkoutOutcome === 'confirmed'
-                      ? 'bg-emeraldGreen-50 text-emeraldGreen-700 border-emeraldGreen-500/20'
-                      : 'bg-amber-50 text-amber-700 border-amber-200'
-                  }`}
-                >
-                  {checkoutOutcome === 'confirmed'
-                    ? 'Order Confirmed'
-                    : checkoutOutcome === 'pending_gateway'
-                    ? 'Gateway Configuration Pending'
-                    : 'Payment Pending'}
-                </span>
-                <h3 className="font-serif text-3xl font-semibold text-slateText-main">
-                  {checkoutOutcome === 'confirmed'
-                    ? 'Thank You For Choosing La Primorà'
-                    : 'Order Recorded — Awaiting Payment'}
-                </h3>
-                <p className="text-xs sm:text-sm text-slateText-muted max-w-md mx-auto">
-                  Order <strong className="text-slateText-main">#{placedOrder?.orderNumber}</strong> • {placedOrderPaymentNote}
-                </p>
-              </div>
-
-              <div className="p-4 rounded-xl bg-surface-bg border border-surface-border max-w-md mx-auto text-left text-xs space-y-2">
-                <div className="flex items-center justify-between font-medium">
-                  <span className="text-slateText-muted">Order Status:</span>
-                  <span className="text-slateText-main font-semibold">{placedOrder?.orderStatus || 'Pending'}</span>
-                </div>
-                <div className="flex items-center justify-between font-medium">
-                  <span className="text-slateText-muted">Payment Status:</span>
-                  <span className="text-slateText-main font-semibold">{placedOrder?.paymentStatus || 'Pending'}</span>
-                </div>
-                <div className="flex items-center justify-between font-medium">
-                  <span className="text-slateText-muted">Total Payable:</span>
-                  <span className="text-brand-700 font-bold">₹{placedOrder?.totalAmount ?? payableTotal}</span>
-                </div>
-                <div className="flex items-center justify-between font-medium">
-                  <span className="text-slateText-muted">Estimated Dispatch:</span>
-                  <span className="text-slateText-main font-semibold">{estimatedWindow}</span>
-                </div>
-                {placedOrder?.courierPartner && (
-                  <div className="flex items-center justify-between font-medium">
-                    <span className="text-slateText-muted">Courier Partner:</span>
-                    <span className="text-slateText-main font-semibold">{placedOrder.courierPartner}</span>
+            <div className="text-center py-4 sm:py-6 space-y-6 animate-fade-in">
+              {checkoutOutcome === 'upi_pending' || checkoutOutcome === 'upi_verification_submitted' ? (
+                <>
+                  <div className="space-y-1.5">
+                    <span className="px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider border bg-amber-50 text-amber-800 border-amber-200">
+                      {placedOrder?.paymentStatus || 'Pending'}
+                    </span>
+                    <h3 className="font-serif text-2xl sm:text-3xl font-semibold text-slateText-main pt-1">
+                      {checkoutOutcome === 'upi_verification_submitted'
+                        ? 'UPI Reference Submitted'
+                        : 'Scan & Pay via UPI'}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slateText-muted max-w-lg mx-auto">
+                      Order <strong className="text-slateText-main">#{placedOrder?.orderNumber}</strong> • {placedOrderPaymentNote}
+                    </p>
                   </div>
-                )}
-                <div className="flex items-center justify-between font-medium">
-                  <span className="text-slateText-muted">Delivery Address:</span>
-                  <span className="text-slateText-main font-semibold truncate max-w-[200px]">{address.street}, {address.city}</span>
-                </div>
-              </div>
+
+                  <UpiPaymentPanel
+                    order={placedOrder}
+                    onSubmitted={async (data) => {
+                      const refreshed = await orderService.getOrderById(placedOrder.id);
+                      if (refreshed?.success && refreshed.data) {
+                        setPlacedOrder(refreshed.data);
+                      } else {
+                        setPlacedOrder((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                paymentStatus: data?.paymentStatus || 'Pending Verification',
+                                payments: prev.payments?.map((p) =>
+                                  p.gateway === 'upi_direct'
+                                    ? { ...p, submittedReference: data?.submittedReference }
+                                    : p
+                                ),
+                              }
+                            : prev
+                        );
+                      }
+                      setCheckoutOutcome('upi_verification_submitted');
+                      setPlacedOrderPaymentNote(
+                        `UTR ${data?.submittedReference || ''} submitted and awaiting admin bank verification.`
+                      );
+                    }}
+                  />
+                </>
+              ) : (
+                <>
+                  <div
+                    className={`w-20 h-20 rounded-full flex items-center justify-center mx-auto ring-8 ${
+                      checkoutOutcome === 'confirmed'
+                        ? 'bg-emeraldGreen-50 text-emeraldGreen-600 ring-emeraldGreen-50/60'
+                        : 'bg-amber-50 text-amber-600 ring-amber-50/60'
+                    }`}
+                  >
+                    {checkoutOutcome === 'confirmed' ? (
+                      <CheckCircle2 className="w-10 h-10" />
+                    ) : (
+                      <AlertCircle className="w-10 h-10" />
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    <span
+                      className={`px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider border ${
+                        checkoutOutcome === 'confirmed'
+                          ? 'bg-emeraldGreen-50 text-emeraldGreen-700 border-emeraldGreen-500/20'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {checkoutOutcome === 'confirmed'
+                        ? 'Order Confirmed'
+                        : checkoutOutcome === 'pending_gateway'
+                        ? 'Gateway Configuration Pending'
+                        : 'Payment Pending'}
+                    </span>
+                    <h3 className="font-serif text-3xl font-semibold text-slateText-main">
+                      {checkoutOutcome === 'confirmed'
+                        ? 'Thank You For Choosing La Primorà'
+                        : 'Order Recorded — Awaiting Payment'}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-slateText-muted max-w-md mx-auto">
+                      Order <strong className="text-slateText-main">#{placedOrder?.orderNumber}</strong> • {placedOrderPaymentNote}
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-surface-bg border border-surface-border max-w-md mx-auto text-left text-xs space-y-2">
+                    <div className="flex items-center justify-between font-medium">
+                      <span className="text-slateText-muted">Order Status:</span>
+                      <span className="text-slateText-main font-semibold">{placedOrder?.orderStatus || 'Pending'}</span>
+                    </div>
+                    <div className="flex items-center justify-between font-medium">
+                      <span className="text-slateText-muted">Payment Status:</span>
+                      <span className="text-slateText-main font-semibold">{placedOrder?.paymentStatus || 'Pending'}</span>
+                    </div>
+                    <div className="flex items-center justify-between font-medium">
+                      <span className="text-slateText-muted">Total Payable:</span>
+                      <span className="text-brand-700 font-bold">₹{placedOrder?.totalAmount ?? payableTotal}</span>
+                    </div>
+                    <div className="flex items-center justify-between font-medium">
+                      <span className="text-slateText-muted">Estimated Dispatch:</span>
+                      <span className="text-slateText-main font-semibold">{estimatedWindow}</span>
+                    </div>
+                    {placedOrder?.courierPartner && (
+                      <div className="flex items-center justify-between font-medium">
+                        <span className="text-slateText-muted">Courier Partner:</span>
+                        <span className="text-slateText-main font-semibold">{placedOrder.courierPartner}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between font-medium">
+                      <span className="text-slateText-muted">Delivery Address:</span>
+                      <span className="text-slateText-main font-semibold truncate max-w-[200px]">{address.street}, {address.city}</span>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-2">
                 {(checkoutOutcome === 'payment_pending' || checkoutOutcome === 'payment_failed') && (

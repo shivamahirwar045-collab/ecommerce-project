@@ -254,6 +254,8 @@ model User {
   supportTickets      SupportTicket[]
   reportExports       ReportExport[]
   auditLogs           AuditLog[]
+  submittedPayments   Payment[]            @relation("SubmittedPayments")
+  verifiedPayments    Payment[]            @relation("VerifiedPayments")
 
   @@index([role, status])
   @@map("users")
@@ -838,26 +840,37 @@ model Refund {
 // ============================================================================
 
 model Payment {
-  id               String          @id @default(uuid()) @db.Char(36)
-  orderId          String          @map("order_id") @db.Char(36)
-  gateway          PaymentGateway
-  gatewayOrderId   String?         @unique @map("gateway_order_id") @db.VarChar(120)
-  gatewayPaymentId String?         @unique @map("gateway_payment_id") @db.VarChar(120)
-  gatewaySignature String?         @map("gateway_signature") @db.VarChar(255)
-  idempotencyKey   String?         @unique @map("idempotency_key") @db.VarChar(120)
-  amount           Decimal         @db.Decimal(12, 2)
-  currency         String          @default("INR") @db.Char(3)
-  methodType       String?         @map("method_type") @db.VarChar(40)
-  status           PaymentTxStatus @default(Created)
-  webhookVerified  Boolean         @default(false) @map("webhook_verified")
-  rawPayload       Json?           @map("raw_payload")
-  createdAt        DateTime        @default(now()) @map("created_at")
-  updatedAt        DateTime        @updatedAt @map("updated_at")
+  id                 String          @id @default(uuid()) @db.Char(36)
+  orderId            String          @map("order_id") @db.Char(36)
+  gateway            PaymentGateway
+  gatewayOrderId     String?         @unique @map("gateway_order_id") @db.VarChar(120)
+  gatewayPaymentId   String?         @unique @map("gateway_payment_id") @db.VarChar(120)
+  gatewaySignature   String?         @map("gateway_signature") @db.VarChar(255)
+  idempotencyKey     String?         @unique @map("idempotency_key") @db.VarChar(120)
+  amount             Decimal         @db.Decimal(12, 2)
+  currency           String          @default("INR") @db.Char(3)
+  methodType         String?         @map("method_type") @db.VarChar(40)
+  status             PaymentTxStatus @default(Created)
+  webhookVerified    Boolean         @default(false) @map("webhook_verified")
+  submittedByUserId  String?         @map("submitted_by_user_id") @db.Char(36)
+  submittedReference String?         @map("submitted_reference") @db.VarChar(80)
+  submittedUpiApp    String?         @map("submitted_upi_app") @db.VarChar(40)
+  submittedAt        DateTime?       @map("submitted_at")
+  verifiedByUserId   String?         @map("verified_by_user_id") @db.Char(36)
+  verifiedAt         DateTime?       @map("verified_at")
+  verificationNote   String?         @map("verification_note") @db.VarChar(255)
+  rawPayload         Json?           @map("raw_payload")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
 
-  order   Order    @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  refunds Refund[]
+  order       Order    @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  submittedBy User?    @relation("SubmittedPayments", fields: [submittedByUserId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  verifiedBy  User?    @relation("VerifiedPayments", fields: [verifiedByUserId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  refunds     Refund[]
 
   @@index([orderId, status])
+  @@index([submittedReference])
+  @@index([verifiedByUserId])
   @@map("payments")
 }
 
@@ -1079,12 +1092,23 @@ model Courier {
 model StoreSettings {
   id                    String               @id @default(uuid()) @db.Char(36)
   storeName             String               @default("La Primorà") @map("store_name") @db.VarChar(120)
+  websiteName           String?              @default("La Primorà") @map("website_name") @db.VarChar(120)
   storeTagline          String               @default("Style That Speaks Louder") @map("store_tagline") @db.VarChar(200)
-  storeUrl              String?              @map("store_url") @db.VarChar(255)
+  businessDescription   String?              @map("business_description") @db.Text
+  storeUrl              String?              @default("https://laprimora.in") @map("store_url") @db.VarChar(255)
   logoUrl               String?              @map("logo_url") @db.Text
+  faviconUrl            String?              @map("favicon_url") @db.Text
+  officialEmail         String?              @default("laprimoraclothing@gmail.com") @map("official_email") @db.VarChar(255)
   supportEmail          String?              @map("support_email") @db.VarChar(255)
   supportPhone          String?              @map("support_phone") @db.VarChar(30)
+  alternatePhone        String?              @map("alternate_phone") @db.VarChar(30)
+  whatsappNumber        String?              @map("whatsapp_number") @db.VarChar(30)
   supportHours          String?              @map("support_hours") @db.VarChar(120)
+  supportInfo           String?              @map("support_info") @db.Text
+  country               String?              @default("India") @db.VarChar(80)
+  state                 String?              @db.VarChar(80)
+  city                  String?              @db.VarChar(80)
+  postalCode            String?              @map("postal_code") @db.VarChar(20)
   address               String?              @db.Text
   currency              String               @default("INR") @db.VarChar(20)
   timezone              String               @default("Asia/Kolkata") @db.VarChar(80)
@@ -1093,7 +1117,13 @@ model StoreSettings {
   returnWindow          String?              @map("return_window") @db.VarChar(80)
   freeShippingThreshold Decimal              @default(999.00) @map("free_shipping_threshold") @db.Decimal(10, 2)
   storeStatus           StoreOperatingStatus @default(Online) @map("store_status")
+  announcementText      String?              @map("announcement_text") @db.VarChar(255)
+  maintenanceMessage    String?              @map("maintenance_message") @db.VarChar(255)
+  footerDescription     String?              @map("footer_description") @db.Text
+  copyrightText         String?              @map("copyright_text") @db.VarChar(255)
+  usefulLinks           Json?                @map("useful_links")
   socials               Json?
+  emailPreferences      Json?                @map("email_preferences")
   updatedAt             DateTime             @updatedAt @map("updated_at")
 
   @@map("store_settings")

@@ -5,6 +5,7 @@ import { ApiError } from '../utils/ApiError.js';
 import { INTERNAL_ROLES } from '../utils/constants.js';
 import { roundCurrency } from '../utils/formatters.js';
 import { recordAuditLog } from './audit.service.js';
+import { sendPaymentConfirmationEmail, sendRefundCompletedEmail } from './email.service.js';
 import { createNotification } from './notification.service.js';
 
 const getRazorpayKeys = () => ({
@@ -108,7 +109,10 @@ export const verifyRazorpayPayment = async (
     });
   }
 
-  const order = await prisma.order.findUnique({ where: { id: orderId } });
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { customerProfile: { select: { email: true, name: true } } },
+  });
   if (!order) {
     throw new ApiError(404, 'Order not found', { code: 'ORDER_NOT_FOUND' });
   }
@@ -199,6 +203,12 @@ export const verifyRazorpayPayment = async (
     }
   });
 
+  await sendPaymentConfirmationEmail({
+    order,
+    paymentRef: razorpayPaymentId,
+    gatewayLabel: 'Razorpay',
+  }).catch(() => {});
+
   return {
     orderId: order.id,
     orderNumber: order.orderNumber,
@@ -240,7 +250,7 @@ export const handleRazorpayWebhook = async (rawBody, signatureHeader) => {
 
   const paymentRecord = await prisma.payment.findUnique({
     where: { gatewayOrderId: entity.order_id },
-    include: { order: true },
+    include: { order: { include: { customerProfile: { select: { email: true, name: true } } } } },
   });
 
   if (!paymentRecord) {
@@ -281,6 +291,12 @@ export const handleRazorpayWebhook = async (rawBody, signatureHeader) => {
       }),
     ]);
 
+    await sendPaymentConfirmationEmail({
+      order: paymentRecord.order,
+      paymentRef: entity.id || paymentRecord.gatewayOrderId,
+      gatewayLabel: 'Razorpay Webhook',
+    }).catch(() => {});
+
     return { processed: true, event: 'payment.captured' };
   }
 
@@ -309,7 +325,16 @@ export const handleRazorpayWebhook = async (rawBody, signatureHeader) => {
 export const getOrderPayments = async (orderId, user) => {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    include: { payments: { orderBy: { createdAt: 'desc' } }, refunds: true },
+    include: {
+      payments: {
+        include: {
+          submittedBy: { select: { id: true, name: true, email: true } },
+          verifiedBy: { select: { id: true, name: true, email: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      },
+      refunds: true,
+    },
   });
   if (!order) {
     throw new ApiError(404, 'Order not found', { code: 'ORDER_NOT_FOUND' });
@@ -327,6 +352,442 @@ export const getOrderPayments = async (orderId, user) => {
   };
 };
 
+const appendPaymentHistory = (rawPayload, entry) => {
+  const base = rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)
+    ? rawPayload
+    : {};
+  const history = Array.isArray(base.history) ? base.history : [];
+  return {
+    ...base,
+    history: [...history, { ...entry, at: new Date().toISOString() }],
+  };
+};
+
+export const submitUpiReference = async (
+  orderId,
+  { referenceNumber, upiApp, note },
+  user
+) => {
+  const normalizedRef = String(referenceNumber || '').trim().toUpperCase();
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { payments: { orderBy: { createdAt: 'desc' } } },
+  });
+
+  if (!order) {
+    throw new ApiError(404, 'Order not found', { code: 'ORDER_NOT_FOUND' });
+  }
+  if (order.userId !== user.id && !INTERNAL_ROLES.includes(user.role)) {
+    throw new ApiError(403, 'You do not have permission to submit payment for this order', {
+      code: 'FORBIDDEN',
+    });
+  }
+  if (['Cancelled', 'Returned'].includes(order.orderStatus)) {
+    throw new ApiError(400, 'Cannot submit payment reference for a cancelled or returned order', {
+      code: 'ORDER_CANCELLED',
+    });
+  }
+  if (order.paymentStatus === 'Paid') {
+    throw new ApiError(409, 'Payment has already been verified for this order', {
+      code: 'ORDER_ALREADY_PAID',
+    });
+  }
+
+  const isUpiOrder =
+    order.payments.some((p) => p.gateway === 'upi_direct') ||
+    String(order.paymentMethod || '').toLowerCase().includes('upi');
+  if (!isUpiOrder) {
+    throw new ApiError(400, 'UPI payment reference submission is only supported for UPI orders', {
+      code: 'INVALID_PAYMENT_METHOD',
+    });
+  }
+
+  const existingUpiPayment = order.payments.find((p) => p.gateway === 'upi_direct') || null;
+  if (
+    existingUpiPayment &&
+    existingUpiPayment.submittedReference === normalizedRef &&
+    order.paymentStatus === 'Pending_Verification'
+  ) {
+    return {
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      paymentStatus: 'Pending Verification',
+      submittedReference: normalizedRef,
+      alreadySubmitted: true,
+    };
+  }
+
+  // Prevent replay of UTR references already verified or pending verification on another order
+  const conflictingPayment = await prisma.payment.findFirst({
+    where: {
+      orderId: { not: order.id },
+      OR: [
+        { gatewayPaymentId: normalizedRef },
+        {
+          submittedReference: normalizedRef,
+          status: { in: ['Authorized', 'Captured'] },
+        },
+      ],
+    },
+    select: { id: true, orderId: true },
+  });
+  if (conflictingPayment) {
+    throw new ApiError(
+      409,
+      'This UPI transaction reference has already been claimed on another order',
+      { code: 'DUPLICATE_UPI_REFERENCE' }
+    );
+  }
+
+  const appLabel = upiApp?.trim() || 'UPI App';
+  const nextRawPayload = appendPaymentHistory(existingUpiPayment?.rawPayload, {
+    action: 'REFERENCE_SUBMITTED',
+    reference: normalizedRef,
+    upiApp: appLabel,
+    note: note?.trim() || null,
+    actorUserId: user.id,
+    actorRole: user.role,
+  });
+
+  await prisma.$transaction(async (tx) => {
+    if (existingUpiPayment) {
+      const guard = await tx.payment.updateMany({
+        where: {
+          id: existingUpiPayment.id,
+          status: { not: 'Captured' },
+        },
+        data: {
+          status: 'Authorized',
+          submittedByUserId: user.id,
+          submittedReference: normalizedRef,
+          submittedUpiApp: appLabel,
+          submittedAt: new Date(),
+          verificationNote: note?.trim() || null,
+          webhookVerified: false,
+          rawPayload: nextRawPayload,
+        },
+      });
+      if (guard.count === 0) {
+        throw new ApiError(409, 'Order payment is already captured', {
+          code: 'ORDER_ALREADY_PAID',
+        });
+      }
+    } else {
+      await tx.payment.create({
+        data: {
+          orderId: order.id,
+          gateway: 'upi_direct',
+          amount: order.totalAmount,
+          currency: 'INR',
+          methodType: order.paymentMethod || 'UPI (IDBI QR)',
+          status: 'Authorized',
+          submittedByUserId: user.id,
+          submittedReference: normalizedRef,
+          submittedUpiApp: appLabel,
+          submittedAt: new Date(),
+          verificationNote: note?.trim() || null,
+          webhookVerified: false,
+          rawPayload: nextRawPayload,
+        },
+      });
+    }
+
+    await tx.order.update({
+      where: { id: order.id },
+      data: { paymentStatus: 'Pending_Verification' },
+    });
+
+    await tx.orderTimeline.create({
+      data: {
+        orderId: order.id,
+        statusLabel: 'UPI Payment Reference Submitted',
+        note: `Customer submitted UTR ${normalizedRef} via ${appLabel} (Pending Admin Verification)`,
+        completed: true,
+      },
+    });
+
+    await createNotification(
+      {
+        targetRole: 'Admin',
+        title: `UPI Verification Needed: #${order.orderNumber}`,
+        message: `UTR ${normalizedRef} (${appLabel}) submitted for ₹${Number(order.totalAmount)}.`,
+        type: 'order',
+      },
+      tx
+    );
+
+    await recordAuditLog(
+      {
+        actorUserId: user.id,
+        action: 'UPI_REFERENCE_SUBMITTED',
+        entityType: 'Order',
+        entityId: order.id,
+        summary: `Customer submitted UPI UTR ${normalizedRef} for order #${order.orderNumber}`,
+        metadata: { referenceNumber: normalizedRef, upiApp: appLabel },
+      },
+      tx
+    );
+  });
+
+  return {
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    paymentStatus: 'Pending Verification',
+    submittedReference: normalizedRef,
+    alreadySubmitted: false,
+  };
+};
+
+export const verifyUpiPayment = async (
+  orderId,
+  { verifiedReference, note },
+  adminUser
+) => {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: {
+      customerProfile: { select: { email: true, name: true } },
+      payments: { orderBy: { createdAt: 'desc' } },
+    },
+  });
+
+  if (!order) {
+    throw new ApiError(404, 'Order not found', { code: 'ORDER_NOT_FOUND' });
+  }
+  if (['Cancelled', 'Returned'].includes(order.orderStatus)) {
+    throw new ApiError(400, 'Cannot verify payment for a cancelled or returned order', {
+      code: 'ORDER_CANCELLED',
+    });
+  }
+  if (order.paymentStatus === 'Paid') {
+    throw new ApiError(409, 'Order payment is already verified and marked as Paid', {
+      code: 'ORDER_ALREADY_PAID',
+    });
+  }
+
+  const upiPayment = order.payments.find((p) => p.gateway === 'upi_direct');
+  if (!upiPayment) {
+    throw new ApiError(400, 'No UPI payment record found on this order', {
+      code: 'INVALID_PAYMENT_METHOD',
+    });
+  }
+
+  const finalRef = String(verifiedReference || upiPayment.submittedReference || '')
+    .trim()
+    .toUpperCase();
+  if (!finalRef || finalRef.length < 8) {
+    throw new ApiError(
+      400,
+      'A submitted or verified UPI UTR reference (min 8 chars) is required to confirm payment',
+      { code: 'NO_SUBMITTED_REFERENCE' }
+    );
+  }
+
+  const duplicateVerified = await prisma.payment.findFirst({
+    where: {
+      gatewayPaymentId: finalRef,
+      orderId: { not: order.id },
+    },
+    select: { id: true },
+  });
+  if (duplicateVerified) {
+    throw new ApiError(
+      409,
+      'This UPI transaction reference is already verified on another order',
+      { code: 'DUPLICATE_UPI_REFERENCE' }
+    );
+  }
+
+  const verificationNote =
+    note?.trim() || 'Verified manually against IDBI Bank UPI statement (primeservices@idbi)';
+  const nextRawPayload = appendPaymentHistory(upiPayment.rawPayload, {
+    action: 'VERIFIED',
+    submittedReference: upiPayment.submittedReference || null,
+    verifiedReference: finalRef,
+    note: verificationNote,
+    actorUserId: adminUser.id,
+    actorName: adminUser.name,
+  });
+
+  await prisma.$transaction(async (tx) => {
+    const guard = await tx.payment.updateMany({
+      where: { id: upiPayment.id, status: { not: 'Captured' } },
+      data: {
+        status: 'Captured',
+        gatewayPaymentId: finalRef,
+        verifiedByUserId: adminUser.id,
+        verifiedAt: new Date(),
+        verificationNote,
+        webhookVerified: false,
+        rawPayload: nextRawPayload,
+      },
+    });
+    if (guard.count === 0) {
+      throw new ApiError(409, 'Payment was already verified', {
+        code: 'ORDER_ALREADY_PAID',
+      });
+    }
+
+    await tx.order.update({
+      where: { id: order.id },
+      data: {
+        paymentStatus: 'Paid',
+        orderStatus: order.orderStatus === 'Pending' ? 'Confirmed' : order.orderStatus,
+      },
+    });
+
+    await tx.orderTimeline.create({
+      data: {
+        orderId: order.id,
+        statusLabel: 'UPI Payment Verified & Order Confirmed',
+        note: `Verified by ${adminUser.name} (UTR: ${finalRef})`,
+        completed: true,
+      },
+    });
+
+    if (order.userId) {
+      await createNotification(
+        {
+          userId: order.userId,
+          title: `UPI Payment Verified for #${order.orderNumber}`,
+          message: `₹${Number(order.totalAmount)} received via IDBI UPI (UTR: ${finalRef}). Your order is confirmed.`,
+          type: 'order',
+        },
+        tx
+      );
+    }
+
+    await recordAuditLog(
+      {
+        actorUserId: adminUser.id,
+        action: 'UPI_PAYMENT_VERIFIED',
+        entityType: 'Order',
+        entityId: order.id,
+        summary: `Verified UPI payment (UTR: ${finalRef}) for order #${order.orderNumber}`,
+        metadata: {
+          submittedReference: upiPayment.submittedReference,
+          verifiedReference: finalRef,
+          amount: Number(order.totalAmount),
+        },
+      },
+      tx
+    );
+  });
+
+  await sendPaymentConfirmationEmail({
+    order,
+    paymentRef: finalRef,
+    gatewayLabel: 'IDBI Bank UPI (Verified)',
+  }).catch(() => {});
+
+  return {
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    paymentStatus: 'Paid',
+    verifiedReference: finalRef,
+  };
+};
+
+export const rejectUpiPayment = async (orderId, { reason }, adminUser) => {
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { payments: { orderBy: { createdAt: 'desc' } } },
+  });
+
+  if (!order) {
+    throw new ApiError(404, 'Order not found', { code: 'ORDER_NOT_FOUND' });
+  }
+  if (['Cancelled', 'Returned'].includes(order.orderStatus)) {
+    throw new ApiError(400, 'Cannot reject payment for a cancelled or returned order', {
+      code: 'ORDER_CANCELLED',
+    });
+  }
+  if (order.paymentStatus === 'Paid') {
+    throw new ApiError(409, 'Verified Paid order cannot be rejected via payment check', {
+      code: 'ORDER_ALREADY_PAID',
+    });
+  }
+
+  const upiPayment = order.payments.find((p) => p.gateway === 'upi_direct');
+  if (!upiPayment) {
+    throw new ApiError(400, 'No UPI payment record found on this order', {
+      code: 'INVALID_PAYMENT_METHOD',
+    });
+  }
+
+  const rejectionReason = reason.trim();
+  const nextRawPayload = appendPaymentHistory(upiPayment.rawPayload, {
+    action: 'REJECTED',
+    submittedReference: upiPayment.submittedReference || null,
+    reason: rejectionReason,
+    actorUserId: adminUser.id,
+    actorName: adminUser.name,
+  });
+
+  await prisma.$transaction(async (tx) => {
+    await tx.payment.update({
+      where: { id: upiPayment.id },
+      data: {
+        status: 'Failed',
+        gatewayPaymentId: null,
+        verifiedByUserId: adminUser.id,
+        verifiedAt: new Date(),
+        verificationNote: rejectionReason,
+        webhookVerified: false,
+        rawPayload: nextRawPayload,
+      },
+    });
+
+    await tx.order.update({
+      where: { id: order.id },
+      data: { paymentStatus: 'Failed' },
+    });
+
+    await tx.orderTimeline.create({
+      data: {
+        orderId: order.id,
+        statusLabel: 'UPI Payment Verification Rejected',
+        note: `${rejectionReason} (Admin: ${adminUser.name})`,
+        completed: true,
+      },
+    });
+
+    if (order.userId) {
+      await createNotification(
+        {
+          userId: order.userId,
+          title: `Payment Verification Update: #${order.orderNumber}`,
+          message: `Submitted UPI reference could not be verified: ${rejectionReason}. Please re-submit a valid UTR in My Orders.`,
+          type: 'order',
+        },
+        tx
+      );
+    }
+
+    await recordAuditLog(
+      {
+        actorUserId: adminUser.id,
+        action: 'UPI_PAYMENT_REJECTED',
+        entityType: 'Order',
+        entityId: order.id,
+        summary: `Rejected UPI payment claim for order #${order.orderNumber}`,
+        metadata: {
+          submittedReference: upiPayment.submittedReference,
+          reason: rejectionReason,
+        },
+      },
+      tx
+    );
+  });
+
+  return {
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    paymentStatus: 'Failed',
+    reason: rejectionReason,
+  };
+};
+
 const generateRefundReference = () =>
   `RFND-${Date.now().toString().slice(-6)}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
@@ -338,6 +799,7 @@ export const createOrderRefund = async (
   const order = await prisma.order.findUnique({
     where: { id: orderId },
     include: {
+      customerProfile: { select: { email: true, name: true } },
       payments: { where: { status: 'Captured' }, take: 1 },
       refunds: { where: { status: { not: 'Failed' } } },
     },
@@ -406,5 +868,9 @@ export const createOrderRefund = async (
     return created;
   });
 
-  return { ...refund, amount: Number(refund.amount) };
+  const formattedRefund = { ...refund, amount: Number(refund.amount) };
+  if (formattedRefund.status === 'Processed') {
+    await sendRefundCompletedEmail({ order, refund: formattedRefund }).catch(() => {});
+  }
+  return formattedRefund;
 };

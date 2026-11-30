@@ -1,24 +1,126 @@
 import { z } from 'zod';
 
+const nullableTrimmed = (max) =>
+  z.preprocess(
+    (v) => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      const s = String(v).trim();
+      return s === '' ? null : s;
+    },
+    z.string().max(max).nullable().optional()
+  );
+
+const nullableEmail = z.preprocess(
+  (v) => {
+    if (v === undefined) return undefined;
+    if (v === null) return null;
+    const s = String(v).trim();
+    return s === '' ? null : s;
+  },
+  z.string().email().max(255).nullable().optional()
+);
+
+const isSafeHref = (val = '') => {
+  const s = String(val).trim();
+  if (!s) return true;
+  if (s.startsWith('/') || s.startsWith('#')) return true;
+  try {
+    const parsed = new URL(s);
+    return ['http:', 'https:'].includes(parsed.protocol);
+  } catch {
+    return false;
+  }
+};
+
+const safeHrefNullable = (max = 255) =>
+  z.preprocess(
+    (v) => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      const s = String(v).trim();
+      return s === '' ? null : s;
+    },
+    z
+      .string()
+      .max(max)
+      .refine((v) => isSafeHref(v), 'URL must start with https://, http://, /, or #')
+      .nullable()
+      .optional()
+  );
+
+const socialEntrySchema = z.object({
+  id: z.string().trim().max(80).optional(),
+  platform: z.string().trim().min(1).max(40),
+  label: z.string().trim().max(80).optional(),
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .refine(
+      (v) => isSafeHref(v) || /^[+\d\s-]{7,25}$/.test(v),
+      'Social value must be a valid https:// URL or phone number'
+    ),
+  enabled: z.boolean().optional().default(true),
+});
+
+const usefulLinkSchema = z.object({
+  id: z.string().trim().max(80).optional(),
+  label: z.string().trim().min(1).max(80),
+  url: z
+    .string()
+    .trim()
+    .min(1)
+    .max(255)
+    .refine((v) => isSafeHref(v), 'Link URL must start with https://, http://, /, or #'),
+  enabled: z.boolean().optional().default(true),
+});
+
 export const updateStoreSettingsSchema = {
   body: z.object({
     storeName: z.string().trim().min(2).max(120).optional(),
-    storeTagline: z.string().trim().max(200).optional(),
-    storeUrl: z.string().trim().max(255).optional(),
-    logoUrl: z.string().trim().nullable().optional(),
-    supportEmail: z.string().trim().email().optional(),
-    supportPhone: z.string().trim().min(7).max(30).optional(),
-    supportHours: z.string().trim().max(120).optional(),
-    address: z.string().trim().max(500).optional(),
+    websiteName: nullableTrimmed(120),
+    storeTagline: nullableTrimmed(200),
+    businessDescription: nullableTrimmed(2000),
+    storeUrl: safeHrefNullable(255),
+    logoUrl: safeHrefNullable(500),
+    faviconUrl: safeHrefNullable(500),
+    officialEmail: nullableEmail,
+    supportEmail: nullableEmail,
+    supportPhone: nullableTrimmed(30),
+    alternatePhone: nullableTrimmed(30),
+    whatsappNumber: nullableTrimmed(30),
+    supportHours: nullableTrimmed(120),
+    supportInfo: nullableTrimmed(1000),
+    country: nullableTrimmed(80),
+    state: nullableTrimmed(80),
+    city: nullableTrimmed(80),
+    postalCode: nullableTrimmed(20),
+    address: nullableTrimmed(500),
     currency: z.string().trim().min(2).max(20).optional(),
     timezone: z.string().trim().max(80).optional(),
-    gstin: z.string().trim().max(30).optional(),
-    pan: z.string().trim().max(20).optional(),
-    returnWindow: z.string().trim().max(80).optional(),
+    gstin: nullableTrimmed(30),
+    pan: nullableTrimmed(20),
+    returnWindow: nullableTrimmed(80),
     freeShippingThreshold: z.coerce.number().nonnegative().optional(),
     storeStatus: z.enum(['Online', 'Maintenance', 'Offline']).optional(),
     maintenanceMode: z.boolean().optional(),
-    socials: z.record(z.string()).optional(),
+    announcementText: nullableTrimmed(255),
+    maintenanceMessage: nullableTrimmed(255),
+    footerDescription: nullableTrimmed(1000),
+    copyrightText: nullableTrimmed(255),
+    usefulLinks: z.array(usefulLinkSchema).max(20).optional(),
+    socials: z.union([z.array(socialEntrySchema).max(20), z.record(z.string())]).optional(),
+    emailPreferences: z
+      .object({
+        welcomeEmail: z.boolean().optional(),
+        orderConfirmation: z.boolean().optional(),
+        paymentConfirmation: z.boolean().optional(),
+        orderCancellation: z.boolean().optional(),
+        returnRefund: z.boolean().optional(),
+      })
+      .optional(),
   }),
 };
 

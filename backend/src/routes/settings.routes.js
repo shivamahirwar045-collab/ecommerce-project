@@ -18,6 +18,7 @@ router.get('/public', settingsController.getPublicSettings);
 router.use(requireAuth, requireRole(ROLES.ADMIN));
 
 router.get('/store', requirePermission('store_settings'), settingsController.getStoreSettings);
+router.get('/email-status', requirePermission('store_settings'), settingsController.getEmailStatus);
 router.put(
   '/store',
   requirePermission('store_settings'),

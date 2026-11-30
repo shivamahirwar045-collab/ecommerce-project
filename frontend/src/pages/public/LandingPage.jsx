@@ -10,12 +10,14 @@ import { LuxuryProductCard } from '../../components/storefront/LuxuryProductCard
 import { productService } from '../../services/productService';
 import { settingsService } from '../../services/settingsService';
 import { useCart } from '../../context/CartContext';
+import { useStore } from '../../context/StoreContext';
 import { useToast } from '../../context/ToastContext';
 import { formatCurrency } from '../../utils/formatters';
 
 export const LandingPage = () => {
   const navigate = useNavigate();
   const { addToCart, setQuickViewProduct } = useCart();
+  const { storeSettings } = useStore();
   const toast = useToast();
 
   const [products, setProducts] = useState([]);
@@ -510,7 +512,7 @@ export const LandingPage = () => {
         <section id="social-gallery" className="py-16 sm:py-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-10">
             <p className="text-[11px] tracking-[0.22em] uppercase font-semibold text-brand-600 mb-2">
-              @LaPrimoraBoutique
+              {storeSettings?.websiteName || storeSettings?.storeName || 'La Primorà'}
             </p>
             <h2 className="font-serif text-3xl sm:text-4xl font-normal text-slateText-main">
               Worn With Confidence
