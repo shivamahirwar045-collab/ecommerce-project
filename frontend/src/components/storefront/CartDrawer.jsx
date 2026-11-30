@@ -61,9 +61,17 @@ export const CartDrawer = () => {
     if (success) setCouponInput('');
   };
 
+  const hasStockConflict = cartItems.some(
+    (item) => typeof item.availableStock === 'number' && item.quantity > item.availableStock
+  );
+
   const handleProceedToCheckout = () => {
     if (cartItems.length === 0) {
       toast.info('Your shopping bag is empty.');
+      return;
+    }
+    if (hasStockConflict) {
+      toast.error('Some items exceed available stock. Please adjust quantities in your bag.');
       return;
     }
     setIsCartOpen(false);
@@ -178,13 +186,18 @@ export const CartDrawer = () => {
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-surface-bg text-slateText-main border border-surface-border">
                         Size: {item.size}
                       </span>
                       {item.color && item.color !== 'Default' && (
                         <span className="text-[10px] text-slateText-muted font-medium">
                           {item.color}
+                        </span>
+                      )}
+                      {typeof item.availableStock === 'number' && item.quantity > item.availableStock && (
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-roseDanger-50 text-roseDanger-700 border border-roseDanger-200">
+                          Only {item.availableStock} left
                         </span>
                       )}
                     </div>
@@ -212,11 +225,12 @@ export const CartDrawer = () => {
                         <span className="px-2.5 text-xs font-bold text-slateText-main select-none">{item.quantity}</span>
                         <button
                           type="button"
+                          disabled={typeof item.availableStock === 'number' && item.quantity >= item.availableStock}
                           onClick={(e) => {
                             e.stopPropagation();
                             updateQuantity(item.id || item._id, item.size, 1);
                           }}
-                          className="px-2.5 py-1.5 hover:bg-white text-slateText-main transition-colors cursor-pointer flex items-center justify-center"
+                          className="px-2.5 py-1.5 hover:bg-white text-slateText-main transition-colors cursor-pointer flex items-center justify-center disabled:opacity-40 disabled:cursor-not-allowed"
                           aria-label="Increase quantity"
                         >
                           <Plus className="w-3 h-3" />

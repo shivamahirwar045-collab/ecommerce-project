@@ -331,9 +331,17 @@ export const ProductDetails = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    addToCart(product, selectedSize, selectedColor, quantity);
-                    setIsCheckoutOpen(true);
+                  onClick={async () => {
+                    const updatedCart = await addToCart(
+                      product,
+                      selectedSize,
+                      selectedColor,
+                      quantity,
+                      { openCart: false }
+                    );
+                    if (updatedCart) {
+                      setIsCheckoutOpen(true);
+                    }
                   }}
                   className="w-full py-4 px-5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold tracking-[0.18em] uppercase flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >

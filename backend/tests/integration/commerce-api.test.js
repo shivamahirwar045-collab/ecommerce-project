@@ -1100,6 +1100,16 @@ describe('Phase 8: Complete E-Commerce APIs & End-to-End Integrity', () => {
       expect(upiOrder.payments[0].gateway).toBe('upi_direct');
       expect(upiOrder.payments[0].status).toBe('Created');
 
+      // Admin MUST NOT receive an order notification while UPI payment is still Pending
+      const adminNotifsBeforePay = await request(app)
+        .get('/api/notifications?limit=50')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(
+        adminNotifsBeforePay.body.data.notifications.some((n) =>
+          n.title.includes(upiOrder.orderNumber)
+        )
+      ).toBe(false);
+
       // Duplicate checkout retry with same Idempotency-Key returns same order without double stock deduction
       const ordResDup = await request(app)
         .post('/api/orders')
@@ -1234,6 +1244,15 @@ describe('Phase 8: Complete E-Commerce APIs & End-to-End Integrity', () => {
       expect(verifyRes.status).toBe(200);
       expect(verifyRes.body.data.paymentStatus).toBe('Paid');
       expect(verifyRes.body.data.verifiedReference).toBe('UTR555566667777');
+
+      const adminNotifsAfterPay = await request(app)
+        .get('/api/notifications?limit=50')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(
+        adminNotifsAfterPay.body.data.notifications.some(
+          (n) => n.title === `Order #${upiOrder.orderNumber} Confirmed`
+        )
+      ).toBe(true);
 
       // Double verification blocked cleanly
       const doubleVerify = await request(app)

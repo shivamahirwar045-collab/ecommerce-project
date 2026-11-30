@@ -125,25 +125,77 @@ export const CartProvider = ({ children }) => {
     initializeCart();
   }, [authInitializing, isAuthenticated, fetchCart, fetchWishlist, syncCartState]);
 
-  const addToCart = async (product, size = 'M', color = 'Default', quantity = 1) => {
+  const addToCart = async (
+    product,
+    size = 'M',
+    color = 'Default',
+    quantity = 1,
+    { openCart = true } = {}
+  ) => {
     if (!product) return null;
     const prodId = product._id || product.id;
+    const reqSize = size || product.size || 'M';
+    const reqColor = color || 'Default';
+    const reqQty = Number(quantity) || 1;
+
+    // Client-side guard against known variant/product stock to prevent 409 conflicts
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    const matchedVariant = variants.length
+      ? variants.find(
+          (v) =>
+            v.size === reqSize &&
+            (reqColor === 'Default' || v.color === reqColor)
+        ) ||
+        variants.find((v) => v.size === reqSize) ||
+        variants[0]
+      : null;
+
+    if (matchedVariant || typeof product.stock === 'number') {
+      const available = matchedVariant ? Number(matchedVariant.stock ?? 0) : Number(product.stock ?? 0);
+      const effSize = matchedVariant?.size || reqSize;
+      const effColor = matchedVariant?.color || reqColor;
+      const existingInCart = cartItems.find(
+        (ci) =>
+          (ci.productId === prodId || ci.id === prodId) &&
+          ci.size === effSize &&
+          (effColor === 'Default' || ci.color === effColor)
+      );
+      const currentQty = existingInCart?.quantity || 0;
+      if (available <= 0) {
+        toast.error(`${product.name} (${effSize}) is currently out of stock`);
+        return null;
+      }
+      if (currentQty + reqQty > available) {
+        toast.error(
+          currentQty > 0
+            ? `Only ${available} unit(s) available for ${product.name} (${effSize}) — you already have ${currentQty} in your bag`
+            : `Only ${available} unit(s) available for ${product.name} (${effSize})`
+        );
+        return null;
+      }
+    }
 
     try {
       const { data } = await api.post('/cart/items', {
         productId: prodId,
-        size: size || product.size || 'M',
-        color: color || 'Default',
-        quantity: Number(quantity) || 1,
+        variantId: matchedVariant?.id || undefined,
+        size: reqSize,
+        color: reqColor,
+        quantity: reqQty,
       });
 
       if (data?.success && data.data) {
         syncCartState(data.data);
-        toast.success(`Added ${product.name} (${size || 'M'}) to your bag`);
-        setIsCartOpen(true);
+        toast.success(`Added ${product.name} (${reqSize}) to your bag`);
+        if (openCart) {
+          setIsCartOpen(true);
+        }
         return data.data.cart;
       }
     } catch (err) {
+      if (err?.response?.status === 409) {
+        await fetchCart();
+      }
       toast.error(err?.response?.data?.message || 'Unable to add item to bag');
     }
     return null;

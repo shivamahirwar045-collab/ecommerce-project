@@ -307,6 +307,17 @@ export const CheckoutModal = () => {
       return;
     }
 
+    const overStockItem = cartItems.find(
+      (item) => typeof item.availableStock === 'number' && item.quantity > item.availableStock
+    );
+    if (overStockItem) {
+      toast.error(
+        `Only ${overStockItem.availableStock} unit(s) available for ${overStockItem.name} (${overStockItem.size}). Please update your bag.`
+      );
+      setIsCheckoutOpen(false);
+      return;
+    }
+
     try {
       setPlacing(true);
       const paymentLabel =

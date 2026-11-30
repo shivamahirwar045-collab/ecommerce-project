@@ -127,11 +127,19 @@ export const ProductQuickViewModal = () => {
     setQuickViewProduct(null);
   };
 
-  const handleBuyNow = () => {
+  const handleBuyNow = async () => {
     if (!validateSelection()) return;
-    addToCart(product, selectedSize || 'Free Size', selectedColor || 'Default', quantity);
-    setQuickViewProduct(null);
-    setIsCheckoutOpen(true);
+    const updatedCart = await addToCart(
+      product,
+      selectedSize || 'Free Size',
+      selectedColor || 'Default',
+      quantity,
+      { openCart: false }
+    );
+    if (updatedCart) {
+      setQuickViewProduct(null);
+      setIsCheckoutOpen(true);
+    }
   };
 
   return (
