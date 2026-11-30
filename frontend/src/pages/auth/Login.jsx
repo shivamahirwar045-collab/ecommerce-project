@@ -20,7 +20,7 @@ import { LaPrimoraLogo } from '../../components/common/KiaanLogo';
 
 export const Login = () => {
   const navigate = useNavigate();
-  const { login, demoLogin } = useAuth();
+  const { login, loginWithRole } = useAuth();
   const toast = useToast();
 
   const [email, setEmail] = useState('');
@@ -29,12 +29,12 @@ export const Login = () => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
 
-  const handleDemoLogin = async (role) => {
+  const handleQuickLogin = async (role) => {
     if (submitting) return;
     setErrorMessage('');
     setSubmitting(true);
     try {
-      const res = await demoLogin(role);
+      const res = await loginWithRole(role);
       if (res.success && res.user) {
         toast.success(`Signed in as ${res.user.name}`);
         if (res.user.role === 'Customer') {
@@ -43,12 +43,12 @@ export const Login = () => {
           navigate('/dashboard');
         }
       } else {
-        const msg = res.message || `Demo ${role} login failed`;
+        const msg = res.message || `${role} login failed`;
         setErrorMessage(msg);
         toast.error(msg);
       }
     } catch {
-      const msg = 'Unable to launch demo session right now.';
+      const msg = 'Unable to sign in right now.';
       setErrorMessage(msg);
       toast.error(msg);
     } finally {
@@ -313,26 +313,26 @@ export const Login = () => {
 
             <div className="mt-4 pt-4 border-t border-surface-border space-y-2.5">
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slateText-muted text-center">
-                Quick Demo Access
+                Quick Access
               </p>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => handleDemoLogin('Admin')}
+                  onClick={() => handleQuickLogin('Admin')}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-brand-200 bg-brand-50/70 hover:bg-brand-100/80 text-brand-700 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
                 >
                   <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>Demo Admin</span>
+                  <span>Admin</span>
                 </button>
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => handleDemoLogin('Customer')}
+                  onClick={() => handleQuickLogin('Customer')}
                   className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-surface-border bg-[#FCF9F6] hover:bg-surface-muted text-slateText-main text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
                 >
                   <ShoppingBag className="w-3.5 h-3.5 text-brand-600 shrink-0" />
-                  <span>Demo Customer</span>
+                  <span>Customer</span>
                 </button>
               </div>
             </div>

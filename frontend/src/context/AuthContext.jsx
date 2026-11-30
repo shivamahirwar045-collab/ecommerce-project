@@ -164,18 +164,18 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const demoLogin = async (role) => {
+  const loginWithRole = async (role) => {
     restoreSessionPromise = null;
     setLoading(true);
     try {
-      const res = await authService.demoLogin(role);
+      const res = await authService.loginWithRole(role);
       if (res.success && res.user && res.accessToken) {
         applyAuthenticatedState(res.user, res.accessToken);
         return { success: true, user: res.user };
       }
-      return { success: false, message: res.message || 'Demo login unavailable' };
+      return { success: false, message: res.message || 'Login unavailable' };
     } catch {
-      return { success: false, message: 'Unable to launch demo session right now.' };
+      return { success: false, message: 'Unable to sign in right now.' };
     } finally {
       setLoading(false);
     }
@@ -244,7 +244,7 @@ export const AuthProvider = ({ children }) => {
         loading,
         isAuthenticated: Boolean(user && user.status === 'Active'),
         login,
-        demoLogin,
+        loginWithRole,
         register,
         logout,
         logoutAll,

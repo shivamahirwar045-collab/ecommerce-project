@@ -47,13 +47,12 @@ export const authService = {
     }
   },
 
-  login: async ({ email, password, rememberMe = false }) => {
+  login: async ({ email, password, role, rememberMe = false }) => {
     try {
-      const res = await api.post('/auth/login', {
-        email,
-        password,
-        rememberMe,
-      });
+      const payload = role
+        ? { role, rememberMe }
+        : { email, password, rememberMe };
+      const res = await api.post('/auth/login', payload);
       const { user, accessToken } = res.data?.data || {};
       if (accessToken) setAccessToken(accessToken);
 
@@ -73,9 +72,9 @@ export const authService = {
     }
   },
 
-  demoLogin: async (role) => {
+  loginWithRole: async (role) => {
     try {
-      const res = await api.post('/auth/demo-login', { role });
+      const res = await api.post('/auth/login', { role });
       const { user, accessToken } = res.data?.data || {};
       if (accessToken) setAccessToken(accessToken);
 
@@ -83,13 +82,13 @@ export const authService = {
         success: true,
         user,
         accessToken,
-        message: res.data?.message || 'Demo login successful',
+        message: res.data?.message || 'Login successful',
       };
     } catch (err) {
       clearAccessToken();
       return {
         success: false,
-        message: extractApiErrorMessage(err, 'Demo login unavailable'),
+        message: extractApiErrorMessage(err, 'Login unavailable'),
         code: err?.response?.data?.error?.code,
       };
     }
