@@ -22,8 +22,13 @@ import {
   Megaphone,
   CheckCircle2,
   X,
+  Cloud,
+  KeyRound,
+  HelpCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { settingsService } from '../../services/settingsService';
 import { productService } from '../../services/productService';
 import { useStore } from '../../context/StoreContext';
@@ -101,15 +106,50 @@ export const StoreSettings = () => {
   const [isDirty, setIsDirty] = useState(false);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [emailConfigStatus, setEmailConfigStatus] = useState(null);
+  const [cloudinaryStatus, setCloudinaryStatus] = useState(null);
+  const [cloudinaryForm, setCloudinaryForm] = useState({
+    cloudName: '',
+    apiKey: '',
+    apiSecret: '',
+    folder: 'laprimora',
+    enabled: false,
+  });
+  const [savingCloudinary, setSavingCloudinary] = useState(false);
+  const [testingCloudinary, setTestingCloudinary] = useState(false);
+  const [cloudinaryFeedback, setCloudinaryFeedback] = useState(null);
+  const [confirmDisableCloudinary, setConfirmDisableCloudinary] = useState(false);
+  const [showCloudinaryGuide, setShowCloudinaryGuide] = useState(false);
+
+  const syncCloudinaryState = (c) => {
+    if (!c) return;
+    setCloudinaryStatus(c);
+    setCloudinaryForm((prev) => ({
+      cloudName: c.cloudName || '',
+      apiKey: '',
+      apiSecret: '',
+      folder: c.folder || 'laprimora',
+      enabled: Boolean(c.enabled),
+      _keepPrevApiKeyHint: prev.apiKey,
+    }));
+  };
 
   useEffect(() => {
     const fetchSettings = async () => {
       try {
         setLoading(true);
-        const res = await settingsService.getSettings();
+        const [res, cloudRes] = await Promise.all([
+          settingsService.getSettings(),
+          settingsService.getCloudinarySettings(),
+        ]);
+        if (cloudRes?.success && cloudRes.data) {
+          syncCloudinaryState(cloudRes.data);
+        }
         if (res.success && res.data) {
           const d = res.data;
           setEmailConfigStatus(d.emailConfigStatus || null);
+          if (!cloudRes?.success && d.mediaStorage) {
+            syncCloudinaryState(d.mediaStorage);
+          }
           setFormData({
             ...EMPTY_FORM,
             ...d,
@@ -321,6 +361,116 @@ export const StoreSettings = () => {
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCloudinaryToggle = (nextChecked) => {
+    if (!nextChecked && cloudinaryStatus?.enabled) {
+      setConfirmDisableCloudinary(true);
+      return;
+    }
+    setCloudinaryForm((prev) => ({ ...prev, enabled: nextChecked }));
+    setCloudinaryFeedback(null);
+  };
+
+  const handleConfirmDisableCloudinary = () => {
+    setCloudinaryForm((prev) => ({ ...prev, enabled: false }));
+    setConfirmDisableCloudinary(false);
+    setCloudinaryFeedback({
+      type: 'info',
+      message: 'Cloudinary marked as Disabled. Click "Save Configuration" to apply fallback to local uploads.',
+    });
+  };
+
+  const handleSaveCloudinary = async () => {
+    if (savingCloudinary) return;
+    const cloudNameTrimmed = cloudinaryForm.cloudName.trim();
+    const apiKeyTrimmed = cloudinaryForm.apiKey.trim();
+    const apiSecretTrimmed = cloudinaryForm.apiSecret.trim();
+
+    if (cloudinaryForm.enabled) {
+      const hasKey = Boolean(apiKeyTrimmed || cloudinaryStatus?.hasApiKey);
+      const hasSecret = Boolean(apiSecretTrimmed || cloudinaryStatus?.hasApiSecret);
+      if (!cloudNameTrimmed || !hasKey || !hasSecret) {
+        const msg = 'Cloud Name, API Key, and API Secret are required before enabling Cloudinary.';
+        setCloudinaryFeedback({ type: 'error', message: msg });
+        toast.error(msg);
+        return;
+      }
+    }
+
+    try {
+      setSavingCloudinary(true);
+      setCloudinaryFeedback(null);
+      const payload = {
+        cloudName: cloudNameTrimmed,
+        ...(apiKeyTrimmed ? { apiKey: apiKeyTrimmed } : {}),
+        ...(apiSecretTrimmed ? { apiSecret: apiSecretTrimmed } : {}),
+        folder: cloudinaryForm.folder.trim() || 'laprimora',
+        enabled: Boolean(cloudinaryForm.enabled),
+      };
+
+      const res = await settingsService.updateCloudinarySettings(payload);
+      if (res.success && res.data) {
+        syncCloudinaryState(res.data);
+        setCloudinaryFeedback({
+          type: 'success',
+          message: res.message || 'Cloudinary configuration saved securely.',
+        });
+        toast.success('Cloudinary media configuration saved');
+      } else {
+        setCloudinaryFeedback({ type: 'error', message: res.message || 'Failed to save Cloudinary settings' });
+        toast.error(res.message || 'Failed to save Cloudinary settings');
+      }
+    } finally {
+      setSavingCloudinary(false);
+    }
+  };
+
+  const handleTestCloudinary = async () => {
+    if (testingCloudinary) return;
+    try {
+      setTestingCloudinary(true);
+      setCloudinaryFeedback(null);
+      const payload = {
+        ...(cloudinaryForm.cloudName.trim() ? { cloudName: cloudinaryForm.cloudName.trim() } : {}),
+        ...(cloudinaryForm.apiKey.trim() ? { apiKey: cloudinaryForm.apiKey.trim() } : {}),
+        ...(cloudinaryForm.apiSecret.trim() ? { apiSecret: cloudinaryForm.apiSecret.trim() } : {}),
+      };
+      const res = await settingsService.testCloudinaryConnection(payload);
+      if (res.success) {
+        const refreshed = await settingsService.getCloudinarySettings();
+        if (refreshed?.success && refreshed.data) {
+          setCloudinaryStatus(refreshed.data);
+        }
+        const msg = res.message || 'Connected to Cloudinary successfully!';
+        setCloudinaryFeedback({ type: 'success', message: msg });
+        toast.success(msg);
+      } else {
+        const refreshed = await settingsService.getCloudinarySettings();
+        if (refreshed?.success && refreshed.data) {
+          setCloudinaryStatus(refreshed.data);
+        }
+        setCloudinaryFeedback({ type: 'error', message: res.message || 'Connection test failed' });
+        toast.error(res.message || 'Cloudinary connection test failed');
+      }
+    } finally {
+      setTestingCloudinary(false);
+    }
+  };
+
+  const getCloudinaryBadgeStyle = (status) => {
+    switch (status) {
+      case 'Connected':
+        return 'bg-emeraldGreen-50 text-emeraldGreen-700 border-emeraldGreen-200';
+      case 'Configuration Saved':
+        return 'bg-brand-50 text-brand-700 border-brand-200';
+      case 'Connection Failed':
+        return 'bg-roseDanger-50 text-roseDanger-700 border-roseDanger-200';
+      case 'Disabled':
+      case 'Not Configured':
+      default:
+        return 'bg-amber-50 text-amber-800 border-amber-200';
     }
   };
 
@@ -1145,8 +1295,188 @@ export const StoreSettings = () => {
               />
             </div>
           </div>
+
+          {/* 8. Media Storage / Cloudinary Configuration */}
+          <div className="p-6 rounded-2xl bg-white border border-surface-border shadow-soft-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-surface-border pb-3">
+              <div className="flex items-center gap-2">
+                <Cloud className="w-4 h-4 text-brand-500" />
+                <h3 className="text-sm font-bold text-slateText-main">8. Media Storage / Cloudinary Configuration</h3>
+              </div>
+              <span
+                className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${getCloudinaryBadgeStyle(
+                  cloudinaryStatus?.status
+                )}`}
+              >
+                {cloudinaryStatus?.status || 'Not Configured'}
+              </span>
+            </div>
+
+            <p className="text-xs text-slateText-muted leading-relaxed">
+              Cloudinary is used to store and manage product images, brand logos, and storefront media reliably in the cloud. When disabled or not configured, uploads safely fall back to local server storage without affecting existing images.
+            </p>
+
+            {cloudinaryFeedback && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                  cloudinaryFeedback.type === 'success'
+                    ? 'bg-emeraldGreen-50 border-emeraldGreen-200 text-emeraldGreen-800'
+                    : cloudinaryFeedback.type === 'error'
+                    ? 'bg-roseDanger-50 border-roseDanger-200 text-roseDanger-800'
+                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                }`}
+              >
+                {cloudinaryFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{cloudinaryFeedback.message}</span>
+              </div>
+            )}
+
+            {cloudinaryStatus?.status === 'Connection Failed' && cloudinaryStatus?.lastError && !cloudinaryFeedback && (
+              <div className="p-3 rounded-xl border bg-roseDanger-50 border-roseDanger-200 text-roseDanger-800 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>Last test failed: {cloudinaryStatus.lastError}</span>
+              </div>
+            )}
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-slateText-main mb-1">Cloud Name</label>
+                <input
+                  type="text"
+                  value={cloudinaryForm.cloudName}
+                  onChange={(e) => setCloudinaryForm((prev) => ({ ...prev, cloudName: e.target.value }))}
+                  placeholder="e.g. my-store-cloud"
+                  autoComplete="off"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-[#FCF9F6] text-xs outline-none focus:border-brand-500"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slateText-main">API Key</label>
+                  {cloudinaryStatus?.apiKeyMasked && (
+                    <span className="text-[10px] font-mono text-slateText-muted">
+                      Saved: {cloudinaryStatus.apiKeyMasked}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={cloudinaryForm.apiKey}
+                  onChange={(e) => setCloudinaryForm((prev) => ({ ...prev, apiKey: e.target.value }))}
+                  placeholder={cloudinaryStatus?.hasApiKey ? 'Leave blank to keep saved API Key' : 'Enter Cloudinary API Key'}
+                  autoComplete="off"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-[#FCF9F6] text-xs font-mono outline-none focus:border-brand-500"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-semibold text-slateText-main flex items-center gap-1">
+                    <KeyRound className="w-3 h-3 text-slateText-muted" />
+                    <span>API Secret</span>
+                  </label>
+                  {cloudinaryStatus?.hasApiSecret && (
+                    <span className="text-[10px] font-semibold text-emeraldGreen-700">Encrypted &amp; Saved</span>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={cloudinaryForm.apiSecret}
+                  onChange={(e) => setCloudinaryForm((prev) => ({ ...prev, apiSecret: e.target.value }))}
+                  placeholder={
+                    cloudinaryStatus?.hasApiSecret
+                      ? '•••••••••••• (leave blank to preserve saved secret)'
+                      : 'Enter Cloudinary API Secret'
+                  }
+                  autoComplete="new-password"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-[#FCF9F6] text-xs font-mono outline-none focus:border-brand-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slateText-main mb-1">Media Folder</label>
+                <input
+                  type="text"
+                  value={cloudinaryForm.folder}
+                  onChange={(e) => setCloudinaryForm((prev) => ({ ...prev, folder: e.target.value }))}
+                  placeholder="laprimora"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-surface-border bg-[#FCF9F6] text-xs outline-none focus:border-brand-500"
+                />
+              </div>
+
+              <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#FCF9F6] border border-surface-border cursor-pointer hover:border-brand-200">
+                <div>
+                  <p className="text-xs font-semibold text-slateText-main">Enable Cloudinary Media Storage</p>
+                  <p className="text-[10px] text-slateText-muted">
+                    Route new product and website image uploads through Cloudinary
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={cloudinaryForm.enabled}
+                  onChange={(e) => handleCloudinaryToggle(e.target.checked)}
+                  className="w-4 h-4 accent-brand-500 cursor-pointer shrink-0"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleTestCloudinary}
+                disabled={testingCloudinary || savingCloudinary || loading}
+                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl border border-surface-border bg-white hover:bg-surface-muted text-slateText-main text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${testingCloudinary ? 'animate-spin' : ''}`} />
+                <span>{testingCloudinary ? 'Testing...' : 'Test Connection'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveCloudinary}
+                disabled={savingCloudinary || testingCloudinary || loading}
+                className="flex-1 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold shadow-brand-glow transition-all cursor-pointer disabled:opacity-50"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingCloudinary ? 'Saving...' : 'Save Configuration'}</span>
+              </button>
+            </div>
+
+            <div className="pt-1 border-t border-surface-border">
+              <button
+                type="button"
+                onClick={() => setShowCloudinaryGuide((v) => !v)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-brand-600 hover:underline cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>{showCloudinaryGuide ? 'Hide setup guide' : 'How to get Cloudinary credentials?'}</span>
+              </button>
+              {showCloudinaryGuide && (
+                <ol className="mt-2 space-y-1 text-[11px] text-slateText-muted list-decimal list-inside bg-[#FCF9F6] p-3 rounded-xl border border-surface-border">
+                  <li>Sign in to your Cloudinary Console and open Dashboard / Settings → API Keys.</li>
+                  <li>Copy your <strong>Cloud Name</strong>, <strong>API Key</strong>, and <strong>API Secret</strong>.</li>
+                  <li>Paste them above, click <strong>Test Connection</strong> to verify connectivity, enable storage, and click <strong>Save Configuration</strong>.</li>
+                </ol>
+              )}
+            </div>
+          </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={confirmDisableCloudinary}
+        onClose={() => setConfirmDisableCloudinary(false)}
+        onConfirm={handleConfirmDisableCloudinary}
+        variant="warning"
+        title="Disable Cloudinary Storage?"
+        message="New image uploads will fall back to local server storage instead of Cloudinary. Existing Cloudinary image URLs will remain intact and continue loading."
+        confirmText="Disable Cloudinary"
+        cancelText="Keep Active"
+      />
     </div>
   );
 };

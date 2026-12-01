@@ -16,6 +16,7 @@ import {
   X,
   SlidersHorizontal,
   RotateCcw,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/common/Button';
@@ -43,6 +44,45 @@ const COLLECTION_DESCRIPTIONS = {
   "Men's Formals": 'Crisp Italian linens, slim-fit cotton shirting, and structured wardrobe staples.',
   'Festive & Winter': 'Ceremonial sherwanis, velvet accents, and artisanal weaves designed for celebratory evenings.',
   'Kids Collection': 'Playful handloom silhouettes and festive ensembles crafted with breathable comfort.',
+};
+
+const AdminProductImage = ({ images = [], alt, className = '' }) => {
+  const [imgIdx, setImgIdx] = useState(0);
+  const validList = Array.isArray(images)
+    ? images.filter((u) => typeof u === 'string' && u.trim().length > 0)
+    : [];
+  const src = validList[imgIdx] || null;
+
+  useEffect(() => {
+    setImgIdx(0);
+  }, [images]);
+
+  if (!src) {
+    return (
+      <div
+        className={`${className} bg-[#FAF5F4] flex flex-col items-center justify-center gap-1 text-slateText-muted text-center`}
+        aria-label={alt || 'No product image'}
+      >
+        <ImageIcon className="w-5 h-5 opacity-55 shrink-0" />
+        <span className="text-[10px] font-medium leading-tight opacity-75 truncate max-w-full px-1">
+          No Image
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => {
+        if (imgIdx < validList.length) {
+          setImgIdx((prev) => prev + 1);
+        }
+      }}
+      className={className}
+    />
+  );
 };
 
 export const Products = () => {
@@ -149,7 +189,15 @@ export const Products = () => {
         setProducts(res.data);
         setTotalCount(res.total);
         setTotalPages(res.totalPages);
-        if (res.facets) setCatalogFacets(res.facets);
+        if (res.facets) {
+          const genderOrder = ['Women', 'Men', 'Kids', 'Unisex'];
+          setCatalogFacets((prev) => ({
+            ...res.facets,
+            genders: Array.from(
+              new Set([...(prev?.genders || []), ...(res.facets.genders || [])])
+            ).sort((a, b) => genderOrder.indexOf(a) - genderOrder.indexOf(b)),
+          }));
+        }
         if (res.stats) setStats(res.stats);
       }
     } catch (error) {
@@ -763,11 +811,8 @@ export const Products = () => {
                     className="relative rounded-xl overflow-hidden aspect-[4/5] bg-surface-muted mb-3 cursor-pointer"
                     onClick={() => navigate(`/products/${prodId}`)}
                   >
-                    <img
-                      src={
-                        product.images?.[0] ||
-                        'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=400&q=80'
-                      }
+                    <AdminProductImage
+                      images={product.images}
                       alt={product.name}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
@@ -863,8 +908,8 @@ export const Products = () => {
                 className="commerce-card p-3 rounded-2xl flex items-center justify-between gap-3 cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0 flex-1">
-                  <img
-                    src={product.images?.[0]}
+                  <AdminProductImage
+                    images={product.images}
                     alt={product.name}
                     className="w-12 h-14 rounded-xl object-cover border border-surface-border shrink-0"
                   />
@@ -907,8 +952,8 @@ export const Products = () => {
                     <tr key={product._id} className="hover:bg-brand-50/30 transition-colors">
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-3">
-                          <img
-                            src={product.images?.[0]}
+                          <AdminProductImage
+                            images={product.images}
                             alt={product.name}
                             className="w-12 h-14 rounded-xl object-cover border border-surface-border"
                           />

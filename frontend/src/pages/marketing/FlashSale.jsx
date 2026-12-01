@@ -7,6 +7,7 @@ import {
   Trash2,
   Power,
   Tag,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/common/Button';
@@ -35,6 +36,34 @@ const formatCountdown = (targetMs, nowMs) => {
     minutes: String(minutes).padStart(2, '0'),
     seconds: String(seconds).padStart(2, '0'),
   };
+};
+
+const FlashSaleThumb = ({ src, alt }) => {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  if (!src || failed) {
+    return (
+      <div
+        className="w-14 h-14 rounded-xl bg-[#FAF5F4] border border-surface-border flex items-center justify-center text-slateText-muted shrink-0"
+        aria-label={alt || 'No product image'}
+      >
+        <ImageIcon className="w-5 h-5 opacity-55" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className="w-14 h-14 rounded-xl object-cover border border-surface-border shrink-0"
+    />
+  );
 };
 
 export const FlashSale = () => {
@@ -409,11 +438,7 @@ export const FlashSale = () => {
                     className="py-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
                   >
                     <div className="flex items-center gap-3.5">
-                      <img
-                        src={p.images?.[0] || 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=200&q=80'}
-                        alt={p.name}
-                        className="w-14 h-14 rounded-xl object-cover border border-surface-border shrink-0"
-                      />
+                      <FlashSaleThumb src={p.images?.[0]} alt={p.name} />
                       <div>
                         <p className="text-xs font-bold text-slateText-main">{p.name}</p>
                         <p className="text-[11px] text-slateText-muted">

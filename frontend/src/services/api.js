@@ -41,6 +41,54 @@ const api = axios.create({
   timeout: 10000,
 });
 
+export const getBackendOrigin = () => {
+  const explicit = String(import.meta.env.VITE_BACKEND_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (explicit) return explicit;
+
+  const apiBase = String(import.meta.env.VITE_API_BASE_URL || '').trim();
+  if (/^https?:\/\//i.test(apiBase)) {
+    try {
+      return new URL(apiBase).origin;
+    } catch {
+      return '';
+    }
+  }
+  return '';
+};
+
+export const resolveMediaUrl = (url) => {
+  if (typeof url !== 'string') return url;
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed;
+
+  const normalized = trimmed.startsWith('uploads/') ? `/${trimmed}` : trimmed;
+  if (normalized.startsWith('/uploads/')) {
+    const origin = getBackendOrigin();
+    return origin ? `${origin}${normalized}` : normalized;
+  }
+  return trimmed;
+};
+
+const normalizeMediaPayload = (value) => {
+  if (typeof value === 'string') {
+    return value.startsWith('/uploads/') || value.startsWith('uploads/')
+      ? resolveMediaUrl(value)
+      : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map(normalizeMediaPayload);
+  }
+  if (value && typeof value === 'object') {
+    for (const key of Object.keys(value)) {
+      value[key] = normalizeMediaPayload(value[key]);
+    }
+  }
+  return value;
+};
+
 api.interceptors.request.use(
   (config) => {
     config.headers = config.headers || {};
@@ -60,7 +108,12 @@ const shouldSkipRefresh = (url = '') =>
   AUTH_BYPASS_REFRESH_PATHS.some((path) => url.includes(path));
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (response?.data && response.data.data !== undefined) {
+      normalizeMediaPayload(response.data.data);
+    }
+    return response;
+  },
   async (error) => {
     const originalRequest = error.config;
     const status = error.response?.status;

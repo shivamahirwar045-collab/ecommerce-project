@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Minus,
   Plus,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
@@ -32,6 +33,7 @@ export const ProductQuickViewModal = () => {
   const [selectedColor, setSelectedColor] = useState('');
   const [quantity, setQuantity] = useState(1);
   const [activeImgIdx, setActiveImgIdx] = useState(0);
+  const [failedImages, setFailedImages] = useState({});
   const [pincode, setPincode] = useState('');
   const [pincodeStatus, setPincodeStatus] = useState(null);
 
@@ -56,6 +58,7 @@ export const ProductQuickViewModal = () => {
       setSelectedColor(product.initialColor || colors[0] || '');
       setQuantity(1);
       setActiveImgIdx(Number(product.initialImgIdx) || 0);
+      setFailedImages({});
       setPincodeStatus(null);
     }
   }, [product]);
@@ -65,12 +68,15 @@ export const ProductQuickViewModal = () => {
   const prodId = product._id || product.id;
   const isWishlisted = wishlistIds.includes(prodId);
 
-  const images =
+  const rawImages =
     product.images?.length > 0
       ? product.images
       : product.image
         ? [product.image]
-        : ['https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=600&q=80'];
+        : [];
+  const images = rawImages.filter(
+    (u) => typeof u === 'string' && u.trim().length > 0 && !failedImages[u]
+  );
 
   const matchedVariant = variants.find(
     (v) =>
@@ -157,11 +163,27 @@ export const ProductQuickViewModal = () => {
         {/* Left: Editorial Gallery */}
         <div className="w-full md:w-1/2 p-4 sm:p-6 bg-[#FCF9F6] flex flex-col justify-between border-b md:border-b-0 md:border-r border-surface-border shrink-0">
           <div className="relative aspect-[3/4] max-h-[260px] sm:max-h-[320px] md:max-h-[380px] mx-auto w-full overflow-hidden bg-white border border-surface-border">
-            <img
-              src={images[activeImgIdx] || images[0]}
-              alt={product.name}
-              className="w-full h-full object-cover"
-            />
+            {images.length > 0 ? (
+              <img
+                src={images[activeImgIdx] || images[0]}
+                alt={product.name}
+                onError={() => {
+                  const broken = images[activeImgIdx] || images[0];
+                  if (broken) {
+                    setFailedImages((prev) => ({ ...prev, [broken]: true }));
+                    setActiveImgIdx(0);
+                  }
+                }}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full bg-[#FAF5F4] flex flex-col items-center justify-center gap-2 text-slateText-muted">
+                <ImageIcon className="w-9 h-9 opacity-45" />
+                <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">
+                  Image Unavailable
+                </span>
+              </div>
+            )}
             {discountPercent > 0 && (
               <span className="absolute top-3 left-3 px-2.5 py-1 text-[10px] font-semibold tracking-[0.12em] uppercase bg-brand-600 text-white">
                 -{discountPercent}%

@@ -1,4 +1,4 @@
-import api from './api';
+import api, { resolveMediaUrl } from './api';
 import { extractApiErrorMessage } from './authService';
 
 export const toOfferSlug = (name = '') =>
@@ -138,9 +138,10 @@ export const getCatalogFilterOptions = (products = []) => {
     if (p.brand) brands.add(p.brand);
 
     const g = (p.targetGender || '').toLowerCase();
-    if (g === 'girls' || g === 'women') genders.add('Women');
-    else if (g === 'boys' || g === 'men') genders.add('Men');
-    else if (g.startsWith('kids') || p.category === 'Kids Collection') genders.add('Kids');
+    const catLower = String(p.category || '').toLowerCase();
+    if (g === 'girls' || g === 'women' || (!g && catLower.startsWith('women'))) genders.add('Women');
+    else if (g === 'boys' || g === 'men' || (!g && catLower.startsWith('men'))) genders.add('Men');
+    else if (g.startsWith('kids') || (!g && catLower.includes('kids')) || p.category === 'Kids Collection') genders.add('Kids');
     else if (g === 'unisex') genders.add('Unisex');
 
     const variants = Array.isArray(p.variants) ? p.variants : [];
@@ -232,39 +233,50 @@ const OFFER_META = {
   },
 };
 
-export const productService = {
-  uploadImage: async (file) => {
-    try {
-      const formData = new FormData();
-      formData.append('image', file);
-      const res = await api.post('/uploads/image', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-      return {
-        success: true,
-        data: res.data?.data?.file,
-      };
-    } catch (err) {
-      return {
-        success: false,
-        message: extractApiErrorMessage(err, 'Failed to upload image'),
-      };
-    }
-  },
+const matchesGenderFilter = (product, genderLabel) => {
+  const g = String(product?.targetGender || '').toLowerCase();
+  const catLower = String(product?.category || '').toLowerCase();
+  const target = String(genderLabel || '').toLowerCase();
+  if (target === 'women') {
+    return g === 'women' || g === 'girls' || (!g && catLower.startsWith('women'));
+  }
+  if (target === 'men') {
+    return g === 'men' || g === 'boys' || (!g && catLower.startsWith('men'));
+  }
+  if (target === 'kids') {
+    return g.startsWith('kids') || (!g && catLower.includes('kids'));
+  }
+  if (target === 'unisex') {
+    return g === 'unisex';
+  }
+  return g === target;
+};
 
+export const productService = {
   getProducts: async (params = {}) => {
     try {
+      const selectedGenderList = Array.isArray(params.selectedGenders)
+        ? params.selectedGenders.filter(Boolean)
+        : [];
+      const isMultiGender = selectedGenderList.length > 1;
+      const singleGenderFilter =
+        selectedGenderList.length === 1
+          ? selectedGenderList[0]
+          : !isMultiGender
+          ? params.targetGender || params.gender
+          : undefined;
+      const requestedLimit = Number(params.limit || 100);
+      const requestedPage = Number(params.page || 1);
+
       const cleanParams = {
-        limit: params.limit || 100,
-        page: params.page || 1,
+        limit: isMultiGender ? 100 : requestedLimit,
+        page: isMultiGender ? 1 : requestedPage,
         ...(params.search ? { search: params.search } : {}),
         ...(params.category && params.category !== 'All' ? { category: params.category } : {}),
         ...(params.brand && params.brand !== 'All' ? { brand: params.brand } : {}),
         ...(params.collection ? { collection: params.collection } : {}),
         ...(params.status && params.status !== 'All' ? { status: params.status } : {}),
-        ...(params.gender || params.targetGender
-          ? { targetGender: params.targetGender || params.gender }
-          : {}),
+        ...(singleGenderFilter ? { targetGender: singleGenderFilter } : {}),
         ...(params.size ? { size: params.size } : {}),
         ...(params.color ? { color: params.color } : {}),
         ...(params.fabric ? { fabric: params.fabric } : {}),
@@ -297,8 +309,25 @@ export const productService = {
       };
 
       const res = await api.get('/products', { params: cleanParams });
-      const products = res.data?.data?.products || [];
+      const rawProducts = res.data?.data?.products || [];
       const meta = res.data?.meta || {};
+      const filteredProducts = isMultiGender
+        ? rawProducts.filter((p) =>
+            selectedGenderList.some((g) => matchesGenderFilter(p, g))
+          )
+        : rawProducts;
+      const products = isMultiGender
+        ? filteredProducts.slice(
+            (requestedPage - 1) * requestedLimit,
+            requestedPage * requestedLimit
+          )
+        : filteredProducts;
+      const resolvedTotal = isMultiGender
+        ? filteredProducts.length
+        : meta.total ?? products.length;
+      const resolvedTotalPages = isMultiGender
+        ? Math.max(1, Math.ceil(filteredProducts.length / requestedLimit))
+        : meta.totalPages ?? 1;
       const stats = res.data?.data?.stats || {
         totalProducts: products.length,
         inStock: 0,
@@ -309,10 +338,10 @@ export const productService = {
       return {
         success: true,
         count: products.length,
-        total: meta.total ?? products.length,
-        totalPages: meta.totalPages ?? 1,
+        total: resolvedTotal,
+        totalPages: resolvedTotalPages,
         data: products,
-        facets: getCatalogFilterOptions(products),
+        facets: getCatalogFilterOptions(filteredProducts),
         stats,
       };
     } catch (err) {
@@ -534,16 +563,64 @@ export const productService = {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
       const fileData = res.data?.data?.file || res.data?.data;
+      const resolvedUrl = resolveMediaUrl(fileData?.url);
       return {
         success: true,
-        url: fileData?.url,
-        data: fileData,
+        url: resolvedUrl,
+        publicId: fileData?.publicId,
+        storageProvider: fileData?.storageProvider,
+        data: fileData ? { ...fileData, url: resolvedUrl } : fileData,
         message: res.data?.message,
       };
     } catch (err) {
       return {
         success: false,
         message: extractApiErrorMessage(err, 'Failed to upload image'),
+      };
+    }
+  },
+
+  uploadMultipleImages: async (files = []) => {
+    try {
+      const formData = new FormData();
+      Array.from(files).forEach((f) => formData.append('images', f));
+      const res = await api.post('/uploads/images', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const uploadedList = (res.data?.data?.files || []).map((f) => ({
+        ...f,
+        url: resolveMediaUrl(f?.url),
+      }));
+      return {
+        success: true,
+        files: uploadedList,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to upload images'),
+        files: [],
+      };
+    }
+  },
+
+  deleteUploadedImage: async ({ publicId, url, storageProvider } = {}) => {
+    try {
+      const res = await api.post('/uploads/delete', {
+        ...(publicId ? { publicId } : {}),
+        ...(url ? { url } : {}),
+        ...(storageProvider ? { storageProvider } : {}),
+      });
+      return {
+        success: true,
+        data: res.data?.data,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to delete uploaded image'),
       };
     }
   },

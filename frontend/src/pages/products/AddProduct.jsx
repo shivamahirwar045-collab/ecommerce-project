@@ -17,6 +17,7 @@ import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/common/Button';
 import { Modal } from '../../components/common/Modal';
 import { productService } from '../../services/productService';
+import { resolveMediaUrl } from '../../services/api';
 import { useToast } from '../../context/ToastContext';
 import { PRODUCT_CATEGORIES, PRODUCT_BRANDS } from '../../utils/constants';
 import { formatCurrency } from '../../utils/formatters';
@@ -102,9 +103,10 @@ export const AddProduct = () => {
   // Add Image via URL or trigger File Selection if empty
   const handleAddImage = () => {
     if (imageUrlInput.trim()) {
+      const normalized = resolveMediaUrl(imageUrlInput.trim());
       setFormData(prev => ({
         ...prev,
-        images: [...prev.images, imageUrlInput.trim()],
+        images: [...prev.images, normalized],
       }));
       setImageUrlInput('');
       toast.success('Image URL added to gallery!');
@@ -113,18 +115,30 @@ export const AddProduct = () => {
     }
   };
 
-  // File Upload Handler (uploads image to backend storage and returns URL)
+  const uploadedMetaRef = useRef({});
+
+  // File Upload Handler (uploads image(s) to centralized backend storage: Cloudinary or local fallback)
   const handleFileUpload = async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
 
+    const validFiles = [];
     for (const file of files) {
       if (!file.type.startsWith('image/')) {
         toast.error(`${file.name} is not an image file.`);
-        continue;
+      } else {
+        validFiles.push(file);
       }
+    }
+
+    if (validFiles.length === 1) {
+      const file = validFiles[0];
       const res = await productService.uploadImage(file);
       if (res.success && res.url) {
+        uploadedMetaRef.current[res.url] = {
+          publicId: res.publicId || null,
+          storageProvider: res.storageProvider || null,
+        };
         setFormData((prev) => ({
           ...prev,
           images: [...prev.images, res.url],
@@ -133,15 +147,46 @@ export const AddProduct = () => {
       } else {
         toast.error(res.message || `Failed to upload ${file.name}`);
       }
+    } else if (validFiles.length > 1) {
+      const res = await productService.uploadMultipleImages(validFiles);
+      if (res.success && Array.isArray(res.files) && res.files.length > 0) {
+        const urls = [];
+        for (const f of res.files) {
+          if (f.url) {
+            uploadedMetaRef.current[f.url] = {
+              publicId: f.publicId || null,
+              storageProvider: f.storageProvider || null,
+            };
+            urls.push(f.url);
+          }
+        }
+        setFormData((prev) => ({
+          ...prev,
+          images: [...prev.images, ...urls],
+        }));
+        toast.success(`Uploaded ${urls.length} images successfully!`);
+      } else {
+        toast.error(res.message || 'Failed to upload selected images');
+      }
     }
     e.target.value = '';
   };
 
-  const handleRemoveImage = (idx) => {
-    setFormData(prev => ({
+  const handleRemoveImage = async (idx) => {
+    const targetUrl = formData.images[idx];
+    const meta = targetUrl ? uploadedMetaRef.current[targetUrl] : null;
+    setFormData((prev) => ({
       ...prev,
       images: prev.images.filter((_, i) => i !== idx),
     }));
+    if (meta?.publicId) {
+      delete uploadedMetaRef.current[targetUrl];
+      await productService.deleteUploadedImage({
+        publicId: meta.publicId,
+        url: targetUrl,
+        storageProvider: meta.storageProvider,
+      });
+    }
     toast.info('Image removed');
   };
 
@@ -223,6 +268,16 @@ export const AddProduct = () => {
         taxPercent: formData.taxPercent === '' ? 5 : Number(formData.taxPercent),
         lowStockThreshold: formData.lowStockThreshold === '' ? 10 : Number(formData.lowStockThreshold),
         stock: Number(formData.stock || 0),
+        images: (formData.images || []).map((imgUrl) => {
+          const meta = uploadedMetaRef.current[imgUrl];
+          return meta?.publicId
+            ? {
+                url: imgUrl,
+                publicId: meta.publicId,
+                storageProvider: meta.storageProvider,
+              }
+            : imgUrl;
+        }),
         variants: (formData.variants || []).map((v, idx) => ({
           ...v,
           sku: String(v.sku || '').trim() || `${trimmedSku}-V${idx + 1}`,
@@ -487,7 +542,7 @@ export const AddProduct = () => {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 {formData.images.map((url, idx) => (
                   <div key={idx} className="relative group rounded-2xl overflow-hidden aspect-square border border-surface-border bg-surface-muted shadow-soft-sm">
-                    <img src={url} alt={`Gallery ${idx}`} className="w-full h-full object-cover" />
+                    <img src={resolveMediaUrl(url)} alt={`Gallery ${idx}`} className="w-full h-full object-cover" />
                     <div className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-slateText-main/80 backdrop-blur-sm text-white text-[10px] font-bold">
                       {idx === 0 ? 'Primary Cover' : `#${idx + 1}`}
                     </div>
@@ -805,7 +860,14 @@ export const AddProduct = () => {
       >
         <div className="max-w-xs mx-auto commerce-card p-4 rounded-2xl">
           <div className="relative aspect-[4/5] rounded-xl overflow-hidden mb-3">
-            <img src={formData.images[0] || 'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=600&q=80'} alt="preview" className="w-full h-full object-cover" />
+            {formData.images[0] ? (
+              <img src={resolveMediaUrl(formData.images[0])} alt="preview" className="w-full h-full object-cover" />
+            ) : (
+              <div className="w-full h-full bg-[#FAF5F4] flex flex-col items-center justify-center gap-2 text-slateText-muted">
+                <ImageIcon className="w-8 h-8 opacity-45" />
+                <span className="text-xs font-medium opacity-75">No Cover Image</span>
+              </div>
+            )}
             {formData.badge && (
               <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-brand-500 text-white font-extrabold text-[10px]">
                 {formData.badge}

@@ -15,6 +15,7 @@ import {
   Plus,
   Minus,
   ChevronDown,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip } from 'recharts';
 import { PageHeader } from '../../components/layout/PageHeader';
@@ -47,8 +48,10 @@ export const ProductDetails = () => {
   const [selectedColor, setSelectedColor] = useState('Default');
   const [quantity, setQuantity] = useState(1);
   const [openAccordion, setOpenAccordion] = useState('details');
+  const [failedImages, setFailedImages] = useState({});
 
   useEffect(() => {
+    setFailedImages({});
     const fetchProduct = async () => {
       try {
         setLoading(true);
@@ -98,9 +101,11 @@ export const ProductDetails = () => {
 
   const prodId = product._id || product.id;
   const isWishlisted = wishlistIds.includes(prodId);
-  const images = product.images?.length > 0
-    ? product.images
-    : ['https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=800&q=85'];
+  const rawImages = Array.isArray(product.images)
+    ? product.images.filter((u) => typeof u === 'string' && u.trim().length > 0)
+    : [];
+  const images = rawImages.filter((img) => !failedImages[img]);
+  const displayImages = images;
   const sizes = product.sizes || ['S', 'M', 'L', 'XL'];
   const colors = Array.from(new Set((product.variants || []).map((v) => v.color).filter(Boolean)));
   const resolvedColors = colors;
@@ -108,6 +113,11 @@ export const ProductDetails = () => {
   const discountPercent = product.compareAtPrice && product.compareAtPrice > product.price
     ? Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100)
     : null;
+
+  const salesHistory =
+    Array.isArray(product.salesHistory) && product.salesHistory.length > 0
+      ? product.salesHistory
+      : [{ month: 'Current', units: Number(product.salesCount || 0) }];
 
   // ==========================================
   // CUSTOMER LUXURY BOUTIQUE DETAIL VIEW
@@ -144,16 +154,34 @@ export const ProductDetails = () => {
           {/* Left 6 cols: Large Portrait Gallery */}
           <div className="lg:col-span-6 space-y-4">
             <div
-              onClick={() => setIsZoomed(!isZoomed)}
-              className="relative aspect-[3/4] overflow-hidden bg-white border border-surface-border cursor-zoom-in group"
+              onClick={() => images.length > 0 && setIsZoomed(!isZoomed)}
+              className={`relative aspect-[3/4] overflow-hidden bg-white border border-surface-border group ${
+                images.length > 0 ? 'cursor-zoom-in' : ''
+              }`}
             >
-              <img
-                src={images[activeImageIdx] || images[0]}
-                alt={product.name}
-                className={`w-full h-full object-cover transition-transform duration-500 ${
-                  isZoomed ? 'scale-125 cursor-zoom-out' : 'group-hover:scale-105'
-                }`}
-              />
+              {images.length > 0 ? (
+                <img
+                  src={images[activeImageIdx] || images[0]}
+                  alt={product.name}
+                  onError={() => {
+                    const broken = images[activeImageIdx] || images[0];
+                    if (broken) {
+                      setFailedImages((prev) => ({ ...prev, [broken]: true }));
+                      setActiveImageIdx(0);
+                    }
+                  }}
+                  className={`w-full h-full object-cover transition-transform duration-500 ${
+                    isZoomed ? 'scale-125 cursor-zoom-out' : 'group-hover:scale-105'
+                  }`}
+                />
+              ) : (
+                <div className="w-full h-full bg-[#FAF5F4] flex flex-col items-center justify-center gap-2 text-slateText-muted">
+                  <ImageIcon className="w-10 h-10 opacity-45" />
+                  <span className="text-xs font-medium uppercase tracking-wider opacity-70">
+                    Image Unavailable
+                  </span>
+                </div>
+              )}
               {discountPercent && (
                 <span className="absolute top-4 left-4 px-3 py-1 bg-brand-600 text-white text-[11px] font-semibold tracking-[0.14em] uppercase">
                   -{discountPercent}%
@@ -169,9 +197,11 @@ export const ProductDetails = () => {
               >
                 <Heart className={`w-4 h-4 ${isWishlisted ? 'fill-brand-500 text-brand-500' : ''}`} />
               </button>
-              <span className="absolute bottom-3 right-3 px-2.5 py-1 bg-white/90 text-[10px] tracking-wider uppercase text-slateText-muted border border-surface-border">
-                {isZoomed ? 'Click to Reset Zoom' : 'Click to Zoom'}
-              </span>
+              {images.length > 0 && (
+                <span className="absolute bottom-3 right-3 px-2.5 py-1 bg-white/90 text-[10px] tracking-wider uppercase text-slateText-muted border border-surface-border">
+                  {isZoomed ? 'Click to Reset Zoom' : 'Click to Zoom'}
+                </span>
+              )}
             </div>
 
             {images.length > 1 && (
@@ -451,11 +481,27 @@ export const ProductDetails = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <div className="lg:col-span-5 space-y-4">
           <div className="relative aspect-[3/4] rounded-2xl overflow-hidden bg-surface-muted border border-surface-border shadow-soft-md">
-            <img
-              src={product.images?.[activeImageIdx] || product.images?.[0]}
-              alt={product.name}
-              className="w-full h-full object-cover"
-            />
+            {displayImages.length > 0 ? (
+              <img
+                src={displayImages[activeImageIdx] || displayImages[0]}
+                alt={product.name}
+                onError={() => {
+                  const broken = displayImages[activeImageIdx] || displayImages[0];
+                  if (broken) {
+                    setFailedImages((prev) => ({ ...prev, [broken]: true }));
+                    setActiveImageIdx(0);
+                  }
+                }}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full bg-[#FAF5F4] flex flex-col items-center justify-center gap-2 text-slateText-muted">
+                <ImageIcon className="w-10 h-10 opacity-45" />
+                <span className="text-xs font-medium uppercase tracking-wider opacity-70">
+                  Image Unavailable
+                </span>
+              </div>
+            )}
             {product.badge && (
               <span className="absolute top-4 left-4 px-3 py-1 rounded-lg bg-brand-500 text-white font-semibold text-xs">
                 {product.badge}
@@ -468,9 +514,9 @@ export const ProductDetails = () => {
             )}
           </div>
 
-          {product.images && product.images.length > 1 && (
+          {images.length > 1 && (
             <div className="flex gap-3 overflow-x-auto pb-1">
-              {product.images.map((img, idx) => (
+              {images.map((img, idx) => (
                 <button
                   key={idx}
                   type="button"

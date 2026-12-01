@@ -42,6 +42,50 @@ export const settingsService = {
     }
   },
 
+  getCloudinarySettings: async () => {
+    try {
+      const res = await api.get('/settings/media/cloudinary');
+      return { success: true, data: res.data?.data?.cloudinary };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to load Cloudinary configuration'),
+      };
+    }
+  },
+
+  updateCloudinarySettings: async (payload) => {
+    try {
+      const res = await api.put('/settings/media/cloudinary', payload);
+      return {
+        success: true,
+        data: res.data?.data?.cloudinary,
+        message: res.data?.message || 'Cloudinary configuration saved',
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to save Cloudinary configuration'),
+      };
+    }
+  },
+
+  testCloudinaryConnection: async (payload = {}) => {
+    try {
+      const res = await api.post('/settings/media/cloudinary/test', payload);
+      return {
+        success: true,
+        data: res.data?.data?.result,
+        message: res.data?.message || 'Cloudinary connection verified',
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Cloudinary connection failed'),
+      };
+    }
+  },
+
   getPaymentSettings: async () => {
     try {
       const res = await api.get('/settings/payment');

@@ -6,12 +6,10 @@ import {
   Star,
   ChevronLeft,
   ChevronRight,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { useCart } from '../../context/CartContext';
 import { formatCurrency } from '../../utils/formatters';
-
-const FALLBACK_IMAGE =
-  'https://images.unsplash.com/photo-1515886657613-9f3515b0c78f?auto=format&fit=crop&w=600&q=80';
 
 const COLOR_HEX_MAP = {
   burgundy: '#78163B',
@@ -119,7 +117,7 @@ export const LuxuryProductCard = ({ product, onNavigate }) => {
       new Set(combined.filter((src) => typeof src === 'string' && src.trim().length > 0))
     );
 
-    return deduped.length > 0 ? deduped : [FALLBACK_IMAGE];
+    return deduped;
   }, [product.images, product.image, product.colorImages, variants, selectedColor]);
 
   // Clamp index if gallery length shrinks
@@ -132,9 +130,12 @@ export const LuxuryProductCard = ({ product, onNavigate }) => {
   const hasMultipleImages = galleryImages.length > 1;
   const displayedIdx =
     !hasInteractedSlider && hovered && hasMultipleImages ? 1 : activeImgIdx;
-  const currentImgSrc = failedSrcs[galleryImages[displayedIdx]]
-    ? FALLBACK_IMAGE
-    : galleryImages[displayedIdx];
+  const currentImgSrc =
+    galleryImages.length === 0
+      ? null
+      : failedSrcs[galleryImages[displayedIdx]]
+        ? galleryImages.find((src) => !failedSrcs[src]) || null
+        : galleryImages[displayedIdx];
 
   const handleNextImage = (e) => {
     if (e) {
@@ -291,20 +292,29 @@ export const LuxuryProductCard = ({ product, onNavigate }) => {
           className="relative aspect-[3/4] overflow-hidden bg-[#F7F1EC] cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500/40"
         >
           {/* Loading placeholder until image paints */}
-          {!loadedSrcs[currentImgSrc] && (
+          {currentImgSrc && !loadedSrcs[currentImgSrc] && (
             <div className="absolute inset-0 bg-[#F3ECE6] animate-pulse" aria-hidden="true" />
           )}
 
-          <img
-            src={currentImgSrc}
-            alt={selectedColor ? `${product.name} in ${selectedColor}` : product.name}
-            loading="lazy"
-            onLoad={() => setLoadedSrcs((prev) => ({ ...prev, [currentImgSrc]: true }))}
-            onError={() => setFailedSrcs((prev) => ({ ...prev, [galleryImages[displayedIdx]]: true }))}
-            className={`w-full h-full object-cover object-top transition-all duration-500 ease-out ${
-              isOutOfStock ? 'opacity-65 grayscale-[20%]' : 'group-hover:scale-[1.03]'
-            }`}
-          />
+          {currentImgSrc ? (
+            <img
+              src={currentImgSrc}
+              alt={selectedColor ? `${product.name} in ${selectedColor}` : product.name}
+              loading="lazy"
+              onLoad={() => setLoadedSrcs((prev) => ({ ...prev, [currentImgSrc]: true }))}
+              onError={() => setFailedSrcs((prev) => ({ ...prev, [currentImgSrc]: true }))}
+              className={`w-full h-full object-cover object-top transition-all duration-500 ease-out ${
+                isOutOfStock ? 'opacity-65 grayscale-[20%]' : 'group-hover:scale-[1.03]'
+              }`}
+            />
+          ) : (
+            <div className="w-full h-full bg-[#F7F1EC] flex flex-col items-center justify-center gap-2 text-slateText-muted px-4 text-center">
+              <ImageIcon className="w-8 h-8 opacity-45" />
+              <span className="text-[11px] font-medium uppercase tracking-wider opacity-70">
+                Image Unavailable
+              </span>
+            </div>
+          )}
 
           {/* Top Left Couture Badges */}
           <div className="absolute top-2.5 left-2.5 flex flex-col gap-1 z-10 pointer-events-none">
@@ -390,12 +400,19 @@ export const LuxuryProductCard = ({ product, onNavigate }) => {
                         : 'border-transparent opacity-65 hover:opacity-100'
                     }`}
                   >
-                    <img
-                      src={failedSrcs[thumbSrc] ? FALLBACK_IMAGE : thumbSrc}
-                      alt=""
-                      aria-hidden="true"
-                      className="w-full h-full object-cover object-top"
-                    />
+                    {failedSrcs[thumbSrc] ? (
+                      <div className="w-full h-full bg-[#FAF5F4] flex items-center justify-center text-slateText-muted">
+                        <ImageIcon className="w-3 h-3 opacity-60" />
+                      </div>
+                    ) : (
+                      <img
+                        src={thumbSrc}
+                        alt=""
+                        aria-hidden="true"
+                        onError={() => setFailedSrcs((prev) => ({ ...prev, [thumbSrc]: true }))}
+                        className="w-full h-full object-cover object-top"
+                      />
+                    )}
                   </button>
                 ))}
               </div>
