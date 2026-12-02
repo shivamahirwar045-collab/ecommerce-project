@@ -81,6 +81,7 @@ export const BulkUploadProducts = () => {
 
   const [selectedFile, setSelectedFile] = useState(null);
   const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState('');
   const [revalidating, setRevalidating] = useState(false);
   const [previewData, setPreviewData] = useState(null);
 
@@ -117,6 +118,7 @@ export const BulkUploadProducts = () => {
   const resetAll = () => {
     setSelectedFile(null);
     setPreviewData(null);
+    setParseError('');
     setCategoryOverrides({});
     setRowImageOverrides({});
     setStatusFilter('all');
@@ -149,21 +151,28 @@ export const BulkUploadProducts = () => {
     const hasAllowedExt = ALLOWED_EXTS.some((ext) => lowerName.endsWith(ext));
 
     if (!hasAllowedExt) {
-      toast.error('Unsupported file format. Please upload an Excel (.xlsx) or CSV (.csv) file.');
+      const msg = 'Unsupported file format. Please upload an Excel (.xlsx) or CSV (.csv) file.';
+      setParseError(msg);
+      toast.error(msg);
       return;
     }
 
     if (file.size <= 0) {
-      toast.error('Uploaded file is empty.');
+      const msg = 'Uploaded file is empty.';
+      setParseError(msg);
+      toast.error(msg);
       return;
     }
 
     if (file.size > MAX_BULK_FILE_BYTES) {
-      toast.error('File size exceeds the 5 MB limit.');
+      const msg = 'File size exceeds the 5 MB limit.';
+      setParseError(msg);
+      toast.error(msg);
       return;
     }
 
     setSelectedFile(file);
+    setParseError('');
     setImportResult(null);
     setCategoryOverrides({});
     setRowImageOverrides({});
@@ -177,13 +186,16 @@ export const BulkUploadProducts = () => {
 
       if (res.success && res.data) {
         setPreviewData(res.data);
+        setParseError('');
         setIdempotencyKey(`bulk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
         setShowInstructions(false);
         toast.success(`Loaded ${res.data.totalRows} product rows from ${file.name}`);
       } else {
+        const msg = res.message || 'Failed to parse spreadsheet';
         setSelectedFile(null);
         setPreviewData(null);
-        toast.error(res.message || 'Failed to parse spreadsheet');
+        setParseError(msg);
+        toast.error(msg);
       }
     } finally {
       setParsing(false);
@@ -694,6 +706,13 @@ export const BulkUploadProducts = () => {
                   </div>
                 )}
               </div>
+
+              {parseError && (
+                <div className="p-3 rounded-xl bg-roseDanger-50 border border-roseDanger-200 text-xs text-roseDanger-700 flex items-start gap-2">
+                  <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{parseError}</span>
+                </div>
+              )}
             </div>
 
             {/* Optional Media Uploader (Cloudinary or Local Storage Fallback) */}
