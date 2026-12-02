@@ -17,6 +17,7 @@ import {
   SlidersHorizontal,
   RotateCcw,
   Image as ImageIcon,
+  UploadCloud,
 } from 'lucide-react';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { Button } from '../../components/common/Button';
@@ -488,6 +489,15 @@ export const Products = () => {
             breadcrumbs={[{ label: 'Home', path: '/' }, { label: 'Products' }]}
             badge={`${totalCount} Active SKUs`}
           >
+            {user?.role === 'Admin' && (
+              <Button
+                variant="outline"
+                icon={UploadCloud}
+                onClick={() => navigate('/products/bulk-upload')}
+              >
+                Bulk Upload Products
+              </Button>
+            )}
             {user?.role !== 'Staff' && (
               <Button variant="primary" icon={Plus} onClick={() => navigate('/products/add')}>
                 Add Product

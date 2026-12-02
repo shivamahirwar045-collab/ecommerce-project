@@ -16,6 +16,10 @@ const CustomerDashboard = lazyPage(() => import('../components/dashboard/Custome
 // Products
 const Products = lazyPage(() => import('../pages/products/Products'), 'Products');
 const AddProduct = lazyPage(() => import('../pages/products/AddProduct'), 'AddProduct');
+const BulkUploadProducts = lazyPage(
+  () => import('../pages/products/BulkUploadProducts'),
+  'BulkUploadProducts'
+);
 const EditProduct = lazyPage(() => import('../pages/products/EditProduct'), 'EditProduct');
 const ProductDetails = lazyPage(() => import('../pages/products/ProductDetails'), 'ProductDetails');
 const OfferProducts = lazyPage(() => import('../pages/products/OfferProducts'), 'OfferProducts');
@@ -188,6 +192,14 @@ export const AppRoutes = () => {
           element={
             <RoleRoute allowedRoles={['Admin', 'Manager']} permissionPath="/products">
               <AddProduct />
+            </RoleRoute>
+          }
+        />
+        <Route
+          path="products/bulk-upload"
+          element={
+            <RoleRoute allowedRoles={['Admin']} permissionPath="/products">
+              <BulkUploadProducts />
             </RoleRoute>
           }
         />

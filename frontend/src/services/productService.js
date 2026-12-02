@@ -624,4 +624,130 @@ export const productService = {
       };
     }
   },
+
+  getBulkMeta: async () => {
+    try {
+      const res = await api.get('/products/bulk/meta');
+      return { success: true, data: res.data?.data };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to load bulk upload settings'),
+      };
+    }
+  },
+
+  downloadBulkTemplate: async (format = 'xlsx') => {
+    try {
+      const res = await api.get('/products/bulk/template', {
+        params: { format },
+        responseType: 'blob',
+        timeout: 30000,
+      });
+      const ext = format === 'csv' ? 'csv' : 'xlsx';
+      return {
+        success: true,
+        blob: res.data,
+        filename: `laprimora-bulk-products-template.${ext}`,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to download template'),
+      };
+    }
+  },
+
+  previewBulkFile: async (
+    file,
+    { categoryOverrides = {}, rowImageOverrides = {}, uploadedMediaMap = {} } = {}
+  ) => {
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (Object.keys(categoryOverrides).length > 0) {
+        formData.append('categoryOverrides', JSON.stringify(categoryOverrides));
+      }
+      if (Object.keys(rowImageOverrides).length > 0) {
+        formData.append('rowImageOverrides', JSON.stringify(rowImageOverrides));
+      }
+      if (Object.keys(uploadedMediaMap).length > 0) {
+        formData.append('uploadedMediaMap', JSON.stringify(uploadedMediaMap));
+      }
+
+      const res = await api.post('/products/bulk/preview', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 60000,
+      });
+      return {
+        success: true,
+        data: res.data?.data,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to parse and validate bulk file'),
+      };
+    }
+  },
+
+  previewBulkRows: async ({
+    rows = [],
+    categoryOverrides = {},
+    rowImageOverrides = {},
+    uploadedMediaMap = {},
+  }) => {
+    try {
+      const res = await api.post(
+        '/products/bulk/preview-rows',
+        { rows, categoryOverrides, rowImageOverrides, uploadedMediaMap },
+        { timeout: 60000 }
+      );
+      return {
+        success: true,
+        data: res.data?.data,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Failed to revalidate rows'),
+      };
+    }
+  },
+
+  importBulkProducts: async ({
+    rows = [],
+    categoryOverrides = {},
+    rowImageOverrides = {},
+    uploadedMediaMap = {},
+    idempotencyKey = null,
+    batchSize = 20,
+  }) => {
+    try {
+      const res = await api.post(
+        '/products/bulk/import',
+        {
+          rows,
+          categoryOverrides,
+          rowImageOverrides,
+          uploadedMediaMap,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+          batchSize,
+        },
+        { timeout: 90000 }
+      );
+      return {
+        success: true,
+        data: res.data?.data,
+        message: res.data?.message,
+      };
+    } catch (err) {
+      return {
+        success: false,
+        message: extractApiErrorMessage(err, 'Bulk import failed'),
+      };
+    }
+  },
 };
